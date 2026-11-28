@@ -28,37 +28,9 @@ cmdline_tools:
         echo "The Android command line tools are already installed at {{cmdline_tools_dir}}"
     fi
 
-# Installs required tools
+# Installs required Android SDK packages for the Flutter Android build
 tools: cmdline_tools
     @echo "Installing tools"
     {{cmdline_tools_dir}}/latest/bin/sdkmanager --install 'build-tools;35.0.0'
     {{cmdline_tools_dir}}/latest/bin/sdkmanager --install 'build-tools;36.0.0'
     {{cmdline_tools_dir}}/latest/bin/sdkmanager --install 'platforms;android-36'
-
-# Runs the Python TUI quickstart
-python-tui:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    cd python-tui
-    if command -v uv >/dev/null 2>&1; then
-        uv run main.py
-    else
-        [[ -d .venv ]] || python3 -m venv .venv
-        .venv/bin/python -m pip install --quiet -e .
-        .venv/bin/python main.py
-    fi
-
-# Runs the Python TUI quickstart's credential-free CRUD self-test
-python-tui-smoke:
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    cd python-tui
-    if command -v uv >/dev/null 2>&1; then
-        uv run main.py --smoke
-    else
-        [[ -d .venv ]] || python3 -m venv .venv
-        .venv/bin/python -m pip install --quiet -e .
-        .venv/bin/python main.py --smoke
-    fi
