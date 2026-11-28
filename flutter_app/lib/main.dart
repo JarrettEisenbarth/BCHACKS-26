@@ -1,8 +1,11 @@
 import 'package:ditto_live/ditto_live.dart';
 import 'package:flutter_quickstart/dialog.dart';
 import 'package:flutter_quickstart/ditto_manager.dart';
+import 'package:flutter_quickstart/local_user_store.dart';
+import 'package:flutter_quickstart/messages_repository.dart';
 import 'package:flutter_quickstart/tasks_repository.dart';
 import 'package:flutter_quickstart/task.dart';
+import 'package:flutter_quickstart/user.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
@@ -22,7 +25,10 @@ class DittoExample extends StatefulWidget {
 
 class _DittoExampleState extends State<DittoExample> {
   final DittoManager _manager = DittoManager();
+  final LocalUserStore _localUserStore = const LocalUserStore();
+  LocalUser? _localUser;
   TasksRepository? _repository;
+  MessagesRepository? _messagesRepository;
 
   @override
   void initState() {
@@ -32,20 +38,36 @@ class _DittoExampleState extends State<DittoExample> {
   }
 
   Future<void> _init() async {
+    // Automatically assign a new userId & key pair on first launch, or restore
+    // the existing local user on subsequent launches.
+    final localUser = await _localUserStore.loadOrCreate();
+
     // The manager vends a configured, already-running Ditto instance; the
-    // repository then registers the tasks subscription and observer against it.
+    // repositories then register subscriptions and observers against it.
     await _manager.open();
 
     final repository = TasksRepository(_manager.ditto);
     repository.start();
 
+    final messagesRepository = MessagesRepository(
+      _manager.ditto,
+      localUser: localUser,
+    );
+    messagesRepository.start();
+    await messagesRepository.upsertUser(localUser.user);
+
     if (mounted) {
-      setState(() => _repository = repository);
+      setState(() {
+        _localUser = localUser;
+        _repository = repository;
+        _messagesRepository = messagesRepository;
+      });
     }
   }
 
   @override
   void dispose() {
+    _messagesRepository?.dispose();
     _repository?.dispose();
     super.dispose();
   }
@@ -100,6 +122,7 @@ class _DittoExampleState extends State<DittoExample> {
 
   Widget get _portalInfo => Column(
         children: [
+          if (_localUser != null) Text("User ID: ${_localUser!.id}"),
           Text("Database ID: ${_manager.databaseId}"),
           Text("Token: ${_manager.token}"),
         ],
