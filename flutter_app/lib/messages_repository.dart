@@ -56,12 +56,7 @@ class MessagesRepository {
     _usersObserver = _ditto.store.registerObserver(
       "SELECT * FROM users WHERE NOT deleted",
     );
-    _messagesObserver = _ditto.store.registerObserver(
-      "SELECT * FROM messages WHERE NOT deleted "
-      "AND (recipientId = :userId OR senderId = :userId) "
-      "ORDER BY timestamp DESC",
-      arguments: {"userId": _localUser.id},
-    );
+    _registerMessagesObserver();
 
     _presenceObserver = _ditto.presence.observe((graph) {
       _latestPresenceGraph = graph;
@@ -69,6 +64,16 @@ class MessagesRepository {
         _presenceController.add(graph);
       }
     });
+  }
+
+  void _registerMessagesObserver() {
+    _messagesObserver?.cancel();
+    _messagesObserver = _ditto.store.registerObserver(
+      "SELECT * FROM messages WHERE NOT deleted "
+      "AND (recipientId = :userId OR senderId = :userId) "
+      "ORDER BY timestamp DESC",
+      arguments: {"userId": _localUser.id},
+    );
   }
 
   void _publishPresenceMetadata() {
@@ -83,13 +88,21 @@ class MessagesRepository {
   /// Stream of unicast messages addressed to or sent by [localUser].
   Stream<QueryResult>? get messageChanges => _messagesObserver?.changes;
 
-  /// Updates the cached [LocalUser] (for example after changing display name),
-  /// refreshes `ditto.presence.peerMetadata`, and publishes the updated public
-  /// [User] profile to Ditto.
-  Future<void> updateLocalUser(LocalUser updated) async {
+  /// Updates the cached [LocalUser] (for example after changing display name or
+  /// resetting local identity), refreshes `ditto.presence.peerMetadata`, and
+  /// publishes the updated public [User] profile to Ditto.
+  ///
+  /// Returns `true` if `localUser.id` changed and [messageChanges] was rebound
+  /// to a new observer.
+  Future<bool> updateLocalUser(LocalUser updated) async {
+    final idChanged = _localUser.id != updated.id;
     _localUser = updated;
     _publishPresenceMetadata();
+    if (idChanged && _messagesObserver != null) {
+      _registerMessagesObserver();
+    }
     await upsertUser(updated.user);
+    return idChanged;
   }
 
   /// Publishes [user]'s public profile (including its public key, never its

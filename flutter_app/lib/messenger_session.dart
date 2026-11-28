@@ -13,8 +13,8 @@ import 'message.dart';
 import 'messages_repository.dart';
 import 'user.dart';
 
-/// Result of sending a sketch either to nearby mesh peers or to a specific
-/// Address Book recipient.
+/// Result of sending a sketch either to nearby mesh peers (plaintext unicasts)
+/// or to a specific Address Book recipient (end-to-end encrypted).
 class SendSketchResult {
   final List<Message> sentMessages;
   final ContactEntry? directRecipient;
@@ -22,6 +22,8 @@ class SendSketchResult {
   int get recipientCount => sentMessages.length;
   bool get deliveredToAny => sentMessages.isNotEmpty;
   bool get isDirect => directRecipient != null;
+  bool get isEncrypted =>
+      sentMessages.isNotEmpty && sentMessages.every((m) => m.encrypted);
 
   const SendSketchResult(
     this.sentMessages, {
@@ -42,11 +44,13 @@ abstract class MessengerSession implements Listenable {
   Map<String, User> get usersById;
 
   ContactEntry? getContact(String userId);
+  Future<Object> resolveDrawingPayload(Message message);
   void setSyncActive(bool active);
   void setIncludeCloudPeersForDev(bool enabled);
   Future<void> updateDisplayName(String name);
   Future<void> renameContact(String userId, String? nickname);
   Future<void> removeContact(String userId);
+  Future<void> resetIdentityAndAddressBook();
   Future<SendSketchResult> sendSketch(
     DrawingPayload payload, {
     ContactEntry? recipient,
@@ -68,6 +72,8 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   StreamSubscription<QueryResult>? _messagesSub;
   StreamSubscription<QueryResult>? _usersSub;
   StreamSubscription<PresenceGraph>? _presenceSub;
+
+  final Map<String, Future<Object>> _decryptedPayloadCache = {};
 
   LocalUser _localUser;
   PresenceGraph? _latestGraph;
@@ -134,25 +140,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   void _bindStreams() {
-    _messagesSub = _repository.messageChanges?.listen((result) async {
-      final parsed = <Message>[];
-      for (final item in result.items) {
-        try {
-          parsed.add(Message.fromJson(Map<String, dynamic>.from(item.value)));
-        } catch (e) {
-          debugPrint('Skipping malformed message document: $e');
-        }
-      }
-      parsed.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-      _rawObservedMessages = parsed;
-      _messages = collapseOutgoingBatches(parsed, localUserId: _localUser.id);
-      await _addressBookStore.enrollFromMessages(
-        parsed,
-        localUserId: _localUser.id,
-        knownUsersById: _usersById,
-      );
-      _safeNotify();
-    });
+    _bindMessagesStream();
 
     _usersSub = _repository.userChanges?.listen((result) async {
       final map = <String, User>{};
@@ -177,6 +165,29 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     _presenceSub = _repository.presenceChanges.listen((graph) {
       _latestGraph = graph;
       _recomputeNearbyPeers();
+      _safeNotify();
+    });
+  }
+
+  void _bindMessagesStream() {
+    _messagesSub?.cancel();
+    _messagesSub = _repository.messageChanges?.listen((result) async {
+      final parsed = <Message>[];
+      for (final item in result.items) {
+        try {
+          parsed.add(Message.fromJson(Map<String, dynamic>.from(item.value)));
+        } catch (e) {
+          debugPrint('Skipping malformed message document: $e');
+        }
+      }
+      parsed.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+      _rawObservedMessages = parsed;
+      _messages = collapseOutgoingBatches(parsed, localUserId: _localUser.id);
+      await _addressBookStore.enrollFromMessages(
+        parsed,
+        localUserId: _localUser.id,
+        knownUsersById: _usersById,
+      );
       _safeNotify();
     });
   }
@@ -226,6 +237,53 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       result.add(message);
     }
     return List.unmodifiable(result);
+  }
+
+  User? _lookupKnownPeer(String? userId) {
+    if (userId == null || userId.isEmpty) return null;
+    final contact = _addressBookStore.getContact(userId);
+    if (contact != null && contact.hasPublicKey) {
+      return contact.toUser();
+    }
+    final synced = _usersById[userId];
+    if (synced != null &&
+        synced.publicKey != null &&
+        synced.publicKey!.isNotEmpty) {
+      return synced;
+    }
+    for (final nearby in _nearbyPeers) {
+      if (nearby.userId == userId &&
+          nearby.publicKey != null &&
+          nearby.publicKey!.isNotEmpty) {
+        return User(
+          id: nearby.userId,
+          name: nearby.displayLabel,
+          publicKey: nearby.publicKey,
+        );
+      }
+    }
+    return contact?.toUser() ?? synced;
+  }
+
+  @override
+  Future<Object> resolveDrawingPayload(Message message) {
+    if (!message.encrypted) {
+      return SynchronousFuture<Object>(message.drawing);
+    }
+    final cacheKey = message.id ??
+        '${message.senderId}:${message.recipientId}:${message.timestamp.microsecondsSinceEpoch}';
+    return _decryptedPayloadCache.putIfAbsent(cacheKey, () async {
+      try {
+        final peerId = message.senderId == _localUser.id
+            ? message.recipientId
+            : message.senderId;
+        final peer = _lookupKnownPeer(peerId);
+        return await message.decryptDrawing(_localUser, peer: peer);
+      } catch (e) {
+        _decryptedPayloadCache.remove(cacheKey);
+        rethrow;
+      }
+    });
   }
 
   void _safeNotify() {
@@ -297,8 +355,11 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       keyPair: _localUser.keyPair,
     );
     await _localUserStore.save(updatedLocal);
-    await _repository.updateLocalUser(updatedLocal);
+    final rebound = await _repository.updateLocalUser(updatedLocal);
     _localUser = updatedLocal;
+    if (rebound) {
+      _bindMessagesStream();
+    }
     _safeNotify();
   }
 
@@ -311,16 +372,44 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       _addressBookStore.removeContact(userId);
 
   @override
+  Future<void> resetIdentityAndAddressBook() async {
+    await _localUserStore.clear();
+    await _addressBookStore.clear();
+    _decryptedPayloadCache.clear();
+    _rawObservedMessages = const [];
+    _messages = const [];
+
+    final freshLocalUser = await _localUserStore.loadOrCreate();
+    _localUser = freshLocalUser;
+    await _repository.updateLocalUser(freshLocalUser);
+    _bindMessagesStream();
+    _recomputeNearbyPeers();
+    _safeNotify();
+  }
+
+  @override
   Future<SendSketchResult> sendSketch(
     DrawingPayload payload, {
     ContactEntry? recipient,
   }) async {
     if (recipient != null) {
-      final msg = await _repository.sendUnencryptedMessage(
-        recipientId: recipient.userId,
-        drawing: payload.toJson(),
+      final resolvedUser = _lookupKnownPeer(recipient.userId);
+      final pubKey = resolvedUser?.publicKey;
+      if (resolvedUser == null || pubKey == null || pubKey.trim().isEmpty) {
+        throw StateError(
+          '${recipient.displayName} has no public key saved yet; cannot encrypt.',
+        );
+      }
+      final plaintext = payload.toJson();
+      final encryptedMessage = await _repository.sendEncryptedMessage(
+        recipient: resolvedUser,
+        drawing: plaintext,
       );
-      return SendSketchResult([msg], directRecipient: recipient);
+      if (encryptedMessage.id != null) {
+        _decryptedPayloadCache[encryptedMessage.id!] =
+            SynchronousFuture<Object>(plaintext);
+      }
+      return SendSketchResult([encryptedMessage], directRecipient: recipient);
     }
 
     _recomputeNearbyPeers();
@@ -350,6 +439,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   Future<void> deleteMessage(Message message) async {
     final id = message.id;
     if (id == null) return;
+    _decryptedPayloadCache.remove(id);
     final batch =
         message.senderId == _localUser.id ? message.batchId : null;
     _messages = List.unmodifiable(

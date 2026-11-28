@@ -70,12 +70,16 @@ void main() {
         );
         expect(decryptedVerified, equals(secretDrawing));
 
-        // Alice (the sender) can also read her own sent message.
+        // Alice (the sender) can also read her own sent message, both with
+        // and without passing Bob's User record (using embedded recipientPublicKey).
         final decryptedByAlice = await sent.decryptDrawing(
           alice,
           peer: bob.user,
         );
         expect(decryptedByAlice, equals(secretDrawing));
+
+        final decryptedByAliceSelfContained = await sent.decryptDrawing(alice);
+        expect(decryptedByAliceSelfContained, equals(secretDrawing));
       },
     );
 

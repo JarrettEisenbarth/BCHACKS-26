@@ -70,6 +70,7 @@ class MessageCrypto {
       'v': _version,
       'alg': _algorithm,
       'senderPublicKey': senderPubKeyBase64,
+      'recipientPublicKey': recipientPubKeyBase64,
       'nonce': base64Encode(secretBox.nonce),
       'ciphertext': base64Encode(secretBox.cipherText),
       'mac': base64Encode(secretBox.mac.bytes),
@@ -128,7 +129,8 @@ class MessageCrypto {
 
     final String remotePublicKeyBase64;
     if (isRecipient) {
-      final envelopeSenderKey = envelope['senderPublicKey'] as String?;
+      final rawSenderKey = envelope['senderPublicKey'];
+      final envelopeSenderKey = rawSenderKey is String ? rawSenderKey : null;
       if (peer?.publicKey != null &&
           envelopeSenderKey != null &&
           peer!.publicKey != envelopeSenderKey) {
@@ -144,7 +146,17 @@ class MessageCrypto {
       }
       remotePublicKeyBase64 = resolvedKey;
     } else {
-      final recipientKey = peer?.publicKey;
+      final rawRecipientKey = envelope['recipientPublicKey'];
+      final envelopeRecipientKey =
+          rawRecipientKey is String ? rawRecipientKey : null;
+      if (peer?.publicKey != null &&
+          envelopeRecipientKey != null &&
+          peer!.publicKey != envelopeRecipientKey) {
+        throw const MessageDecryptionException(
+          'Recipient public key does not match expected peer.',
+        );
+      }
+      final recipientKey = peer?.publicKey ?? envelopeRecipientKey;
       if (recipientKey == null || recipientKey.isEmpty) {
         throw const MessageDecryptionException(
           'Recipient peer with publicKey is required for the sender to decrypt.',

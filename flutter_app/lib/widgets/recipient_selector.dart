@@ -138,7 +138,9 @@ class RecipientSelector extends StatelessWidget {
                             style: const TextStyle(fontWeight: FontWeight.w600),
                           ),
                           subtitle: Text(
-                            'ID ${contact.shortId} · forwards only to this peer',
+                            contact.hasPublicKey
+                                ? 'ID ${contact.shortId} · end-to-end encrypted'
+                                : 'ID ${contact.shortId} · awaiting public key',
                             style: const TextStyle(fontSize: 12),
                           ),
                           trailing: isSelected
@@ -188,12 +190,14 @@ class RecipientSelector extends StatelessWidget {
             children: [
               Icon(
                 isDirect
-                    ? Icons.person_pin_circle_rounded
+                    ? Icons.lock_rounded
                     : Icons.wifi_tethering_rounded,
-                size: 18,
-                color: (isDirect || nearbyPeerCount > 0)
-                    ? const Color(0xFF1D4ED8)
-                    : const Color(0xFF64748B),
+                size: 17,
+                color: isDirect
+                    ? const Color(0xFF059669)
+                    : nearbyPeerCount > 0
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFF64748B),
               ),
               const SizedBox(width: 8),
               Expanded(

@@ -9,7 +9,7 @@ import 'message.dart';
 import 'messenger_session.dart';
 import 'widgets/address_book_tab.dart';
 import 'widgets/drawing_canvas.dart';
-import 'widgets/drawing_preview.dart';
+import 'widgets/inbox_tab.dart';
 import 'widgets/recipient_selector.dart';
 
 Future<void> main() async {
@@ -176,8 +176,6 @@ class _MeshSketchAppState extends State<MeshSketchApp> {
   }
 }
 
-enum _InboxFilter { all, received, sent }
-
 /// Mobile three-tab shell: Draw, Inbox, and Mesh/Address Book.
 class MeshMessengerShell extends StatefulWidget {
   final MessengerSession session;
@@ -200,7 +198,6 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   int _selectedTab = 0;
   bool _isSending = false;
   String? _selectedRecipientId;
-  _InboxFilter _inboxFilter = _InboxFilter.all;
 
   @override
   void initState() {
@@ -243,6 +240,14 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       );
   }
 
+  void _selectContactAndJumpToDraw(ContactEntry contact) {
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    setState(() {
+      _selectedRecipientId = contact.userId;
+      _selectedTab = 0;
+    });
+  }
+
   Future<void> _sendCurrentSketch() async {
     if (!_canvasController.hasStrokes || _isSending) return;
     final payload = _canvasController.toPayload();
@@ -271,7 +276,9 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
 
       _canvasController.clear();
       if (result.isDirect && result.directRecipient != null) {
-        _showSnack('Sent sketch to ${result.directRecipient!.displayName}');
+        _showSnack(
+          'Encrypted sketch sent to ${result.directRecipient!.displayName}',
+        );
       } else {
         final n = result.recipientCount;
         _showSnack(
@@ -290,76 +297,41 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     }
   }
 
-  Future<void> _openMessageDetail(Message message) async {
-    final myId = widget.session.localUser.id;
-    if (!message.seen && message.senderId != myId && message.id != null) {
-      await widget.session.markMessageSeen(message.id!);
-    }
-    if (!mounted) return;
-
-    final headerLabel = _describeMessageHeader(message);
-    await showModalBottomSheet<void>(
+  Future<void> _confirmResetIdentity() async {
+    final confirmed = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-            child: SizedBox(
-              height: MediaQuery.sizeOf(sheetContext).height * 0.68,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              headerLabel,
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _formatTimestamp(message.timestamp),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Close preview',
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: DrawingPreview(
-                      rawDrawing: message.drawing,
-                      borderRadius: 16,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset local identity?'),
+        content: const Text(
+          'Generates a new User ID and X25519 key pair and clears your local Address Book.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
           ),
-        );
-      },
+          FilledButton(
+            key: const Key('confirm_reset_identity_button'),
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFE11D48),
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
     );
+
+    if (confirmed != true) return;
+    await widget.session.resetIdentityAndAddressBook();
+    if (!mounted) return;
+    setState(() {
+      _selectedRecipientId = null;
+      _dismissedIds.clear();
+      _dismissedBatchIds.clear();
+      _nameController.text = widget.session.localUser.user.name;
+    });
+    _showSnack('Assigned new device identity and cleared Address Book');
   }
 
   String _describeMessageHeader(Message message) {
@@ -408,14 +380,6 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   static String _shortId(String id) =>
       id.length <= 8 ? id : id.substring(0, 8);
 
-  static String _formatTimestamp(DateTime utcTime) {
-    final local = utcTime.toLocal();
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
-    final ss = local.second.toString().padLeft(2, '0');
-    return '$hh:$mm:$ss';
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -424,7 +388,6 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
         final myId = widget.session.localUser.id;
         final unread = _unreadCount(widget.session.messages, myId);
 
-        // If the selected contact was deleted, automatically reset to Nearby.
         if (_selectedRecipientId != null &&
             widget.session.getContact(_selectedRecipientId!) == null) {
           _selectedRecipientId = null;
@@ -445,7 +408,26 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
               index: _selectedTab,
               children: [
                 _buildDrawTab(),
-                _buildInboxTab(),
+                InboxTab(
+                  session: widget.session,
+                  dismissedIds: _dismissedIds,
+                  dismissedBatchIds: _dismissedBatchIds,
+                  describeHeader: _describeMessageHeader,
+                  onReplyToContact: _selectContactAndJumpToDraw,
+                  onDismissMessage: (message) async {
+                    final id = message.id;
+                    if (id == null) return;
+                    setState(() {
+                      _dismissedIds.add(id);
+                      if (message.senderId == myId && message.batchId != null) {
+                        _dismissedBatchIds.add(message.batchId!);
+                      }
+                    });
+                    await widget.session.deleteMessage(message);
+                    if (!mounted) return;
+                    _showSnack('Sketch deleted');
+                  },
+                ),
                 _buildMeshTab(),
               ],
             ),
@@ -529,7 +511,9 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                       key: const Key('send_sketch_button'),
                       onPressed: canSend ? _sendCurrentSketch : null,
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF1D4ED8),
+                        backgroundColor: activeRecipient != null
+                            ? const Color(0xFF059669)
+                            : const Color(0xFF1D4ED8),
                         disabledBackgroundColor: const Color(0xFFCBD5E1),
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         shape: RoundedRectangleBorder(
@@ -545,7 +529,12 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                                 color: Colors.white,
                               ),
                             )
-                          : const Icon(Icons.send_rounded, size: 17),
+                          : Icon(
+                              activeRecipient != null
+                                  ? Icons.lock_rounded
+                                  : Icons.send_rounded,
+                              size: 16,
+                            ),
                       label: Text(
                         _isSending ? 'Sending' : 'Send',
                         style: const TextStyle(
@@ -568,211 +557,6 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     );
   }
 
-  Widget _buildInboxTab() {
-    final myId = widget.session.localUser.id;
-    final filtered = widget.session.messages
-        .where((m) => !_isDismissed(m))
-        .where((m) {
-      return switch (_inboxFilter) {
-        _InboxFilter.all => true,
-        _InboxFilter.received => m.senderId != myId,
-        _InboxFilter.sent => m.senderId == myId,
-      };
-    }).toList();
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-          child: SegmentedButton<_InboxFilter>(
-            segments: const [
-              ButtonSegment(value: _InboxFilter.all, label: Text('All')),
-              ButtonSegment(
-                value: _InboxFilter.received,
-                label: Text('Received'),
-              ),
-              ButtonSegment(value: _InboxFilter.sent, label: Text('Sent')),
-            ],
-            selected: {_inboxFilter},
-            onSelectionChanged: (selection) =>
-                setState(() => _inboxFilter = selection.first),
-            showSelectedIcon: false,
-          ),
-        ),
-        Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(
-                          Icons.draw_outlined,
-                          size: 40,
-                          color: Color(0xFF64748B),
-                        ),
-                        const SizedBox(height: 10),
-                        Text(
-                          _inboxFilter == _InboxFilter.received
-                              ? 'No received sketches yet'
-                              : 'No sketches yet',
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF0F172A),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Draw on the pad and tap Send sketch to unicast to nearby mesh peers.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFF64748B),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 16),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) =>
-                      _buildMessageCard(filtered[index]),
-                ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildMessageCard(Message message) {
-    final myId = widget.session.localUser.id;
-    final isOutgoing = message.senderId == myId;
-    final isUnread = !isOutgoing && !message.seen;
-    final cardId = message.id ??
-        '${message.senderId}-${message.timestamp.microsecondsSinceEpoch}';
-
-    final card = Material(
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: isUnread ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1),
-          width: isUnread ? 1.5 : 1.0,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: Key('message_card_$cardId'),
-        onTap: () => _openMessageDetail(message),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  if (isUnread) ...[
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF1D4ED8),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  Icon(
-                    isOutgoing
-                        ? Icons.north_east_rounded
-                        : Icons.south_west_rounded,
-                    size: 16,
-                    color: isOutgoing
-                        ? const Color(0xFF64748B)
-                        : const Color(0xFF059669),
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      _describeMessageHeader(message),
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight:
-                            isUnread ? FontWeight.w700 : FontWeight.w600,
-                        color: const Color(0xFF0F172A),
-                      ),
-                    ),
-                  ),
-                  Icon(
-                    message.encrypted
-                        ? Icons.lock_outline_rounded
-                        : Icons.wifi_tethering_rounded,
-                    size: 14,
-                    color: const Color(0xFF64748B),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    _formatTimestamp(message.timestamp),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF64748B),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              SizedBox(
-                height: 164,
-                child: DrawingPreview(
-                  rawDrawing: message.drawing,
-                  borderRadius: 10,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    if (message.id == null) return card;
-
-    return Dismissible(
-      key: Key('dismiss_message_${message.id}'),
-      background: _buildDeleteBackground(Alignment.centerLeft),
-      secondaryBackground: _buildDeleteBackground(Alignment.centerRight),
-      onDismissed: (_) async {
-        final id = message.id!;
-        setState(() {
-          _dismissedIds.add(id);
-          if (message.senderId == myId && message.batchId != null) {
-            _dismissedBatchIds.add(message.batchId!);
-          }
-        });
-        await widget.session.deleteMessage(message);
-        if (!mounted) return;
-        _showSnack('Sketch deleted');
-      },
-      child: card,
-    );
-  }
-
-  Widget _buildDeleteBackground(Alignment alignment) {
-    return Container(
-      alignment: alignment,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE11D48),
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
-    );
-  }
-
   Widget _buildMeshTab() {
     final user = widget.session.localUser.user;
     final nearbyPeers = widget.session.nearbyPeers;
@@ -784,13 +568,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       children: [
         AddressBookCard(
           contacts: widget.session.contacts,
-          onComposeToContact: (contact) {
-            ScaffoldMessenger.of(context).removeCurrentSnackBar();
-            setState(() {
-              _selectedRecipientId = contact.userId;
-              _selectedTab = 0;
-            });
-          },
+          onComposeToContact: _selectContactAndJumpToDraw,
           onRenameContact: (contact, nickname) async {
             await widget.session.renameContact(contact.userId, nickname);
             if (!mounted) return;
@@ -1055,6 +833,17 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                         fontSize: 12,
                         color: Color(0xFF64748B),
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      key: const Key('reset_identity_button'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: const Color(0xFFE11D48),
+                        side: const BorderSide(color: Color(0xFFFDA4AF)),
+                      ),
+                      onPressed: _confirmResetIdentity,
+                      icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                      label: const Text('Reset identity & Address Book'),
                     ),
                   ],
                 ),

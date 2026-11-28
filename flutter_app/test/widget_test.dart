@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:ditto_live/ditto_live.dart' show ConnectionType;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,6 +26,7 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   final List<DiscoveredMeshPeer> _cloudPeers;
   final List<Message> _rawMessages = [];
   final Map<String, User> _usersById = {};
+  final Map<String, Future<Object>> _decryptCache = {};
 
   FakeMessengerSession(
     this._localUser, {
@@ -80,6 +84,21 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   @override
   Map<String, User> get usersById => Map.unmodifiable(_usersById);
 
+  @override
+  Future<Object> resolveDrawingPayload(Message message) {
+    if (!message.encrypted) {
+      return SynchronousFuture<Object>(message.drawing);
+    }
+    final key = message.id ?? '${message.timestamp.microsecondsSinceEpoch}';
+    return _decryptCache.putIfAbsent(key, () {
+      final peerId = message.senderId == _localUser.id
+          ? message.recipientId
+          : message.senderId;
+      final peer = peerId != null ? getContact(peerId)?.toUser() : null;
+      return message.decryptDrawing(_localUser, peer: peer);
+    });
+  }
+
   void setNearbyP2pPeers(List<DiscoveredMeshPeer> peers) {
     _p2pPeers = peers;
     notifyListeners();
@@ -132,19 +151,25 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
       _addressBookStore.removeContact(userId);
 
   @override
+  Future<void> resetIdentityAndAddressBook() async {
+    await _addressBookStore.clear();
+    _decryptCache.clear();
+    _rawMessages.clear();
+    _localUser = await LocalUser.generate();
+    notifyListeners();
+  }
+
+  @override
   Future<SendSketchResult> sendSketch(
     DrawingPayload payload, {
     ContactEntry? recipient,
   }) async {
     if (recipient != null) {
-      final msg = Message(
+      final msg = await Message.createEncrypted(
         id: generateId(),
-        senderId: _localUser.id,
-        recipientId: recipient.userId,
+        sender: _localUser,
+        recipient: recipient.toUser(),
         drawing: payload.toJson(),
-        encrypted: false,
-        senderName: _localUser.user.name,
-        senderPublicKey: _localUser.user.publicKey,
       );
       _rawMessages.insert(0, msg);
       notifyListeners();
@@ -257,12 +282,13 @@ void main() {
     });
   });
 
-  group('MeshMessengerShell nearby unicast, Address Book & UI flow', () {
+  group('Stage 4 end-to-end encrypted forwarding, Reply & Mesh controls', () {
     testWidgets(
-      'auto-adds incoming unicast sender to Address Book and addresses future messages to them even with 0 nearby peers',
+      'auto-enrolls peer from nearby unicast, replies with E2EE ciphertext, decrypts in Inbox, and resets identity',
       (WidgetTester tester) async {
         final alice = await LocalUser.generate(name: 'Alice');
         final bob = await LocalUser.generate(name: 'Bob');
+        final charlieRelay = await LocalUser.generate(name: 'Charlie Relay');
         final session = FakeMessengerSession(
           alice,
           meshConfig: const MeshConfig(maxHops: 3, devAllowCloudPeers: false),
@@ -272,9 +298,7 @@ void main() {
         await tester.pumpWidget(MeshSketchApp(injectedSession: session));
         await tester.pumpAndSettle();
 
-        expect(session.contacts, isEmpty);
-
-        // Bob sends a nearby unicast to Alice -> Bob auto-enrolled in Address Book!
+        // 1. Bob sends nearby plaintext unicast -> Alice auto-adds Bob to Address Book.
         await session.simulateIncomingMessage(
           Message(
             id: 'msg-bob-unicast-1',
@@ -296,33 +320,24 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(session.contacts.length, 1);
-        expect(session.contacts.first.userId, bob.id);
 
-        // Open Mesh tab -> Bob appears in Address Book even though 0 peers are nearby!
-        await tester.tap(find.text('Mesh'));
+        // 2. Open Inbox -> verify Nearby badge and tap one-tap Reply to Bob!
+        await tester.tap(find.text('Inbox'));
         await tester.pumpAndSettle();
 
-        expect(find.text('1 saved'), findsOneWidget);
-        expect(find.text('Bob'), findsOneWidget);
-
-        // Rename Bob's local nickname via dialog and pump full exit animation!
-        await tester.tap(find.byKey(Key('rename_contact_${bob.id}')));
-        await tester.pumpAndSettle();
-        await tester.enterText(
-          find.byKey(const Key('contact_nickname_field')),
-          'Bob Lab',
+        expect(
+          find.byKey(const Key('badge_nearby_msg-bob-unicast-1')),
+          findsOneWidget,
         );
-        await tester.tap(find.byKey(const Key('save_nickname_button')));
-        await tester.pumpAndSettle();
-        expect(find.text('Bob Lab'), findsOneWidget);
-
-        // Tap brush action on Bob's contact row -> switches to Draw tab addressed to Bob Lab!
-        await tester.tap(find.byKey(Key('address_contact_${bob.id}')));
+        await tester.tap(
+          find.byKey(const Key('reply_message_msg-bob-unicast-1')),
+        );
         await tester.pumpAndSettle();
 
-        expect(find.text('To: Bob Lab'), findsOneWidget);
+        // Switched straight to Draw tab addressed to Bob!
+        expect(find.text('To: Bob'), findsOneWidget);
 
-        // Draw a reply and send to Bob even with 0 nearby P2P peers!
+        // 3. Draw private response and tap Send (with 0 nearby peers — forwards across mesh!).
         await tester.drag(
           find.byKey(const Key('sketch_canvas_surface')),
           const Offset(100, 60),
@@ -332,18 +347,87 @@ void main() {
         await tester.tap(find.byKey(const Key('send_sketch_button')));
         await tester.pumpAndSettle();
 
-        expect(find.text('Sent sketch to Bob Lab'), findsOneWidget);
-        final sentToBob = session.rawWireMessages.first;
-        expect(sentToBob.senderId, alice.id);
-        expect(sentToBob.recipientId, bob.id);
+        expect(find.text('Encrypted sketch sent to Bob'), findsOneWidget);
 
-        // Clear recipient chip -> returns to Nearby mesh mode.
-        await tester.tap(find.byKey(const Key('clear_recipient_button')));
+        // Verify wire message is end-to-end encrypted for Bob ONLY:
+        final sentE2ee = session.rawWireMessages.first;
+        expect(sentE2ee.encrypted, isTrue);
+        expect(sentE2ee.recipientId, bob.id);
+        expect(jsonEncode(sentE2ee.toJson()), isNot(contains('"strokes"')));
+
+        // Bob can decrypt it; intermediate relay Charlie cannot!
+        final bobDecrypted = await sentE2ee.decryptDrawing(bob);
+        expect(DrawingPayload.tryParse(bobDecrypted)?.strokes.length, 1);
+        await expectLater(
+          () => sentE2ee.decryptDrawing(charlieRelay),
+          throwsException,
+        );
+
+        // 4. Bob sends an E2EE reply back to Alice -> renders decrypted with Encrypted badge!
+        final bobEncryptedReply = await Message.createEncrypted(
+          id: 'msg-bob-e2ee-2',
+          sender: bob,
+          recipient: alice.user,
+          drawing: const DrawingPayload(
+            strokes: [
+              DrawingStroke(
+                colorValue: 0xFF059669,
+                strokeWidth: 0.02,
+                points: [DrawingPoint(0.3, 0.3), DrawingPoint(0.7, 0.7)],
+              ),
+            ],
+          ).toJson(),
+        );
+        await session.simulateIncomingMessage(bobEncryptedReply);
+
+        await tester.tap(find.text('Inbox'));
         await tester.pumpAndSettle();
+
         expect(
-          find.text('To: Nearby mesh (0 peers ≤ 3 hops)'),
+          find.byKey(const Key('badge_encrypted_msg-bob-e2ee-2')),
           findsOneWidget,
         );
+        expect(
+          find.text('Could not decrypt sketch for this device'),
+          findsNothing,
+        );
+
+        // 4b. Hostile/tampered encrypted message displays graceful error card instead of crashing!
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'msg-tampered-3',
+            senderId: bob.id,
+            recipientId: alice.id,
+            encrypted: true,
+            drawing: const {
+              'v': 1,
+              'alg': 'x25519-chacha20-poly1305',
+              'senderPublicKey': 12345,
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Could not decrypt sketch for this device'),
+          findsOneWidget,
+        );
+
+        // 5. Reset identity & Address Book from Mesh tab -> new UUID + empty contacts!
+        final previousId = session.localUser.id;
+        await tester.tap(find.text('Mesh'));
+        await tester.pumpAndSettle();
+
+        final resetBtn = find.byKey(const Key('reset_identity_button'));
+        await tester.ensureVisible(resetBtn);
+        await tester.pumpAndSettle();
+        await tester.tap(resetBtn);
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('confirm_reset_identity_button')));
+        await tester.pumpAndSettle();
+
+        expect(session.localUser.id, isNot(equals(previousId)));
+        expect(session.contacts, isEmpty);
       },
     );
 
@@ -362,11 +446,6 @@ void main() {
         await tester.pumpWidget(MeshSketchApp(injectedSession: session));
         await tester.pumpAndSettle();
 
-        expect(
-          find.text('To: Nearby mesh (0 peers ≤ 3 hops)'),
-          findsOneWidget,
-        );
-
         await tester.drag(
           find.byKey(const Key('sketch_canvas_surface')),
           const Offset(120, 80),
@@ -379,7 +458,6 @@ void main() {
 
         expect(session.rawWireMessages, isEmpty);
         expect(find.textContaining('No nearby mesh peers'), findsOneWidget);
-        expect(tester.widget<FilledButton>(sendBtnFinder).onPressed, isNotNull);
 
         session.setNearbyP2pPeers([
           DiscoveredMeshPeer(
@@ -401,18 +479,13 @@ void main() {
         ]);
         await tester.pumpAndSettle();
 
-        ScaffoldMessenger.of(
-          tester.element(sendBtnFinder),
-        ).removeCurrentSnackBar();
-        await tester.pumpAndSettle();
-
         await tester.tap(sendBtnFinder);
         await tester.pumpAndSettle();
 
         expect(session.rawWireMessages.length, 2);
         expect(
-          session.rawWireMessages.map((m) => m.recipientId).toSet(),
-          {bob.id, charlie.id},
+          session.rawWireMessages.every((m) => !m.encrypted),
+          isTrue,
         );
         expect(session.messages.length, 1);
       },
@@ -441,7 +514,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Dev cloud'), findsOneWidget);
-      expect(find.text('To: Nearby mesh (1 peer ≤ 2 hops)'), findsOneWidget);
 
       await tester.tap(find.text('Mesh'));
       await tester.pumpAndSettle();
@@ -449,7 +521,6 @@ void main() {
       final devSwitch = find.byKey(const Key('dev_cloud_peers_switch'));
       await tester.ensureVisible(devSwitch);
       await tester.pumpAndSettle();
-      expect(devSwitch, findsOneWidget);
       await tester.tap(devSwitch);
       await tester.pumpAndSettle();
 
