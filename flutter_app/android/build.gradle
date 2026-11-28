@@ -7,9 +7,12 @@ allprojects {
     }
 }
 
-rootProject.buildDir = '../build'
+// Gradle 9 removed Project.buildDir. Default build dir is android/build, so
+// ../../build resolves to the Flutter project build directory.
+def newBuildDir = rootProject.layout.buildDirectory.dir("../../build").get()
+rootProject.layout.buildDirectory.set(newBuildDir)
 subprojects {
-    project.buildDir = "${rootProject.buildDir}/${project.name}"
+    project.layout.buildDirectory.set(newBuildDir.dir(project.name))
 }
 subprojects {
     project.evaluationDependsOn(':app')
@@ -20,16 +23,20 @@ subprojects {
 // breaks the manifest merger. Bump every Android subproject (notably
 // :ditto_live) to match.
 subprojects {
-    // :app sets its own minSdkVersion and is already evaluated (forced by
+    // :app sets its own minSdk and is already evaluated (forced by
     // evaluationDependsOn above); registering afterEvaluate on an already-
-    // evaluated project throws in Gradle 8.10. Skip it here — only plugin
-    // library subprojects (e.g. :ditto_live) need the bump.
+    // evaluated project throws. Skip it here — only plugin library
+    // subprojects (e.g. :ditto_live) need the bump.
     if (project.name == 'app') return
 
     afterEvaluate { project ->
         if (project.plugins.hasPlugin('com.android.application') ||
                 project.plugins.hasPlugin('com.android.library')) {
             project.android {
+                // ditto_live pins compileSdk 34; its 5.2 AARs require 36+.
+                if (compileSdk == null || compileSdk < 36) {
+                    compileSdk 36
+                }
                 defaultConfig {
                     if (minSdkVersion == null || minSdkVersion.apiLevel < 24) {
                         minSdkVersion 24
@@ -41,5 +48,5 @@ subprojects {
 }
 
 tasks.register("clean", Delete) {
-    delete rootProject.buildDir
+    delete rootProject.layout.buildDirectory
 }
