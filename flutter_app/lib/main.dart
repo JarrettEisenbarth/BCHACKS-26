@@ -200,6 +200,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   int _selectedTab = 0;
   bool _isSending = false;
   String? _selectedRecipientId;
+  String? _openChatPeerId;
 
   @override
   void initState() {
@@ -246,6 +247,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
     setState(() {
       _selectedRecipientId = contact.userId;
+      _openChatPeerId = contact.userId;
       _selectedTab = 0;
     });
   }
@@ -327,63 +329,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     if (!mounted) return;
     setState(() {
       _selectedRecipientId = null;
+      _openChatPeerId = null;
       _dismissedIds.clear();
       _dismissedBatchIds.clear();
       _nameController.text = widget.session.localUser.user.name;
     });
     _showSnack('Assigned new device identity and cleared Address Book');
   }
-
-  String _describeMessageHeader(Message message) {
-    final myId = widget.session.localUser.id;
-    if (message.senderId == myId) {
-      if (!message.encrypted) {
-        final count = widget.session.activeUnicast?.deliveredCount ?? 0;
-        if (count == 0) {
-          return 'Active unicast · waiting for peers';
-        }
-        final peerNoun = count == 1 ? 'peer' : 'peers';
-        return 'Active unicast · $count $peerNoun reached';
-      }
-      if (message.recipientId != null) {
-        return 'Sent to ${_resolveUserLabel(message.recipientId!)}';
-      }
-      return 'Sent by you';
-    }
-    final savedContact = widget.session.getContact(message.senderId);
-    if (savedContact != null) {
-      return 'From ${savedContact.displayName}';
-    }
-    final inlineName = message.senderName?.trim();
-    if (inlineName != null && inlineName.isNotEmpty) {
-      return 'From $inlineName';
-    }
-    return 'From ${_resolveUserLabel(message.senderId)}';
-  }
-
-  String _resolveUserLabel(String userId) {
-    if (userId == widget.session.localUser.id) {
-      final myName = widget.session.localUser.user.name.trim();
-      return myName.isEmpty ? 'You (${_shortId(userId)})' : '$myName (you)';
-    }
-    final contact = widget.session.getContact(userId);
-    if (contact != null) {
-      return contact.displayName;
-    }
-    final peer = widget.session.usersById[userId];
-    if (peer != null && peer.name.trim().isNotEmpty) {
-      return peer.name.trim();
-    }
-    for (final nearby in widget.session.nearbyPeers) {
-      if (nearby.userId == userId && nearby.name.trim().isNotEmpty) {
-        return nearby.name.trim();
-      }
-    }
-    return 'Peer ${_shortId(userId)}';
-  }
-
-  static String _shortId(String id) =>
-      id.length <= 8 ? id : id.substring(0, 8);
 
   @override
   Widget build(BuildContext context) {
@@ -417,7 +369,10 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                   session: widget.session,
                   dismissedIds: _dismissedIds,
                   dismissedBatchIds: _dismissedBatchIds,
-                  describeHeader: _describeMessageHeader,
+                  isActiveTab: _selectedTab == 1,
+                  activeChatPeerId: _openChatPeerId,
+                  onActiveChatChanged: (peerId) =>
+                      setState(() => _openChatPeerId = peerId),
                   onReplyToContact: _selectContactAndJumpToDraw,
                   onDismissMessage: (message) async {
                     final id = message.id;
@@ -614,6 +569,9 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
           onRemoveContact: (contact) async {
             await widget.session.removeContact(contact.userId);
             if (!mounted) return;
+            if (_openChatPeerId == contact.userId) {
+              setState(() => _openChatPeerId = null);
+            }
             _showSnack('Removed ${contact.displayName}');
           },
         ),

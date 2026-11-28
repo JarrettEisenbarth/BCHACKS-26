@@ -13,6 +13,7 @@ import 'package:flutter_quickstart/main.dart';
 import 'package:flutter_quickstart/mesh_config.dart';
 import 'package:flutter_quickstart/mesh_peer_resolver.dart';
 import 'package:flutter_quickstart/message.dart';
+import 'package:flutter_quickstart/message_timestamp_formatter.dart';
 import 'package:flutter_quickstart/messenger_session.dart';
 import 'package:flutter_quickstart/user.dart';
 import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
@@ -393,8 +394,15 @@ void main() {
 
         expect(session.contacts.length, 1);
 
-        // 2. Open Inbox -> verify Nearby badge and tap one-tap Reply to Bob!
+        // 2. Open Inbox -> tap Bob's individual chat, verify Nearby badge & reply!
         await tester.tap(find.text('Inbox'));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(Key('chat_thread_${bob.id}')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(Key('chat_thread_${bob.id}')));
         await tester.pumpAndSettle();
 
         expect(
@@ -683,5 +691,170 @@ void main() {
       expect(session.includeCloudPeersForDev, isFalse);
       expect(session.nearbyPeers, isEmpty);
     });
+
+    testWidgets(
+      'separates peer messages into individual chats and renders Discord-style timestamps',
+      (WidgetTester tester) async {
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final charlie = await LocalUser.generate(name: 'Charlie');
+        final dana = await LocalUser.generate(name: 'Dana');
+        final session = FakeMessengerSession(
+          alice,
+          meshConfig: const MeshConfig(maxHops: 3, devAllowCloudPeers: false),
+        );
+        addTearDown(session.disposeSession);
+
+        const sketch = DrawingPayload(
+          strokes: [
+            DrawingStroke(
+              colorValue: 0xFF1D4ED8,
+              strokeWidth: 0.016,
+              points: [DrawingPoint(0.15, 0.15), DrawingPoint(0.85, 0.85)],
+            ),
+          ],
+        );
+
+        final nowUtc = DateTime.now().toUtc();
+        final twoMinsAgo = nowUtc.subtract(const Duration(minutes: 2, seconds: 10));
+        final oneDayAgo = nowUtc.subtract(const Duration(hours: 26));
+        final threeDaysAgo = nowUtc.subtract(const Duration(days: 3));
+        final expectedActualTimestamp =
+            MessageTimestampFormatter.formatActualTimestamp(threeDaysAgo);
+
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'msg-dana-old',
+            senderId: dana.id,
+            recipientId: alice.id,
+            senderName: 'Dana',
+            senderPublicKey: dana.user.publicKey,
+            drawing: sketch.toJson(),
+            timestamp: threeDaysAgo,
+          ),
+        );
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'msg-charlie-day',
+            senderId: charlie.id,
+            recipientId: alice.id,
+            senderName: 'Charlie',
+            senderPublicKey: charlie.user.publicKey,
+            drawing: sketch.toJson(),
+            timestamp: oneDayAgo,
+          ),
+        );
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'msg-bob-recent',
+            senderId: bob.id,
+            recipientId: alice.id,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sketch.toJson(),
+            timestamp: twoMinsAgo,
+          ),
+        );
+
+        await tester.pumpWidget(MeshSketchApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Inbox'));
+        await tester.pumpAndSettle();
+
+        // Root Inbox shows 3 separate peer chats, NOT raw message cards mixed together.
+        expect(find.text('Direct Chats (3)'), findsOneWidget);
+        expect(find.byKey(Key('chat_thread_${bob.id}')), findsOneWidget);
+        expect(find.byKey(Key('chat_thread_${charlie.id}')), findsOneWidget);
+        expect(find.byKey(Key('chat_thread_${dana.id}')), findsOneWidget);
+        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsNothing);
+        expect(find.byKey(const Key('message_card_msg-charlie-day')), findsNothing);
+
+        // Discord-style timestamps on chat rows: 2 mins ago -> 1 day ago -> actual timestamp.
+        expect(
+          tester.widget<Text>(find.byKey(Key('chat_timestamp_${bob.id}'))).data,
+          '2 mins ago',
+        );
+        expect(
+          tester
+              .widget<Text>(find.byKey(Key('chat_timestamp_${charlie.id}')))
+              .data,
+          '1 day ago',
+        );
+        expect(
+          tester.widget<Text>(find.byKey(Key('chat_timestamp_${dana.id}'))).data,
+          expectedActualTimestamp,
+        );
+
+        // Open Bob's individual chat -> only Bob's conversation appears.
+        await tester.tap(find.byKey(Key('chat_thread_${bob.id}')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(Key('chat_header_title_${bob.id}')), findsOneWidget);
+        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsOneWidget);
+        expect(find.byKey(const Key('message_card_msg-charlie-day')), findsNothing);
+        expect(find.byKey(const Key('message_card_msg-dana-old')), findsNothing);
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const Key('message_timestamp_msg-bob-recent')),
+              )
+              .data,
+          '2 mins ago',
+        );
+
+        // Reply via Bob's chat compose bar -> sends E2EE sketch -> appears in Bob's chat as "Just now".
+        await tester.tap(find.byKey(Key('chat_compose_${bob.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('To: Bob'), findsOneWidget);
+
+        await tester.drag(
+          find.byKey(const Key('sketch_canvas_surface')),
+          const Offset(80, 60),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('send_sketch_button')));
+        await tester.pumpAndSettle();
+
+        final sentToBob = session.rawWireMessages
+            .firstWhere((m) => m.senderId == alice.id && m.recipientId == bob.id);
+
+        await tester.tap(find.text('Inbox'));
+        await tester.pumpAndSettle();
+
+        // Both Bob's incoming sketch and Alice's outgoing reply are in Bob's chat!
+        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsOneWidget);
+        expect(
+          find.byKey(Key('message_card_${sentToBob.id}')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(Key('message_timestamp_${sentToBob.id}')),
+              )
+              .data,
+          'Just now',
+        );
+
+        // Navigate back to chat list and open Dana's chat -> shows actual timestamp in isolation.
+        await tester.tap(find.byKey(const Key('chat_back_button')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(Key('chat_thread_${dana.id}')));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('message_card_msg-dana-old')), findsOneWidget);
+        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsNothing);
+        expect(
+          tester
+              .widget<Text>(
+                find.byKey(const Key('message_timestamp_msg-dana-old')),
+              )
+              .data,
+          expectedActualTimestamp,
+        );
+      },
+    );
   });
 }
