@@ -134,6 +134,17 @@ class DrawingCanvasController extends ChangeNotifier {
     _bumpAndNotify();
   }
 
+  /// Replaces the canvas contents with [payload] so the user can edit their
+  /// active main unicast introduction.
+  void loadPayload(DrawingPayload payload) {
+    _activePoints = null;
+    _strokes
+      ..clear()
+      ..addAll(payload.strokes);
+    _aspectRatio = payload.aspectRatio;
+    _bumpAndNotify();
+  }
+
   DrawingPayload toPayload() => DrawingPayload(
         aspectRatio: _aspectRatio,
         strokes: List.unmodifiable(_strokes),

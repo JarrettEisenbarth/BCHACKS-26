@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ditto_live/ditto_live.dart';
 import 'package:flutter/foundation.dart';
 
+import 'active_unicast_store.dart';
 import 'address_book_store.dart';
 import 'ditto_manager.dart';
 import 'drawing_model.dart';
@@ -13,14 +14,18 @@ import 'message.dart';
 import 'messages_repository.dart';
 import 'user.dart';
 
-/// Result of sending a sketch either to nearby mesh peers (plaintext unicasts)
-/// or to a specific Address Book recipient (end-to-end encrypted).
+/// Result of either setting the local user's main unicast (which broadcasts to
+/// current and future nearby peers) or sending a direct end-to-end encrypted
+/// sketch to a saved Address Book recipient.
 class SendSketchResult {
   final List<Message> sentMessages;
   final ContactEntry? directRecipient;
+  final ActiveUnicast? activeUnicast;
+  final bool replacedPreviousUnicast;
 
   int get recipientCount => sentMessages.length;
   bool get deliveredToAny => sentMessages.isNotEmpty;
+  bool get isUnicastSet => activeUnicast != null;
   bool get isDirect => directRecipient != null;
   bool get isEncrypted =>
       sentMessages.isNotEmpty && sentMessages.every((m) => m.encrypted);
@@ -28,6 +33,8 @@ class SendSketchResult {
   const SendSketchResult(
     this.sentMessages, {
     this.directRecipient,
+    this.activeUnicast,
+    this.replacedPreviousUnicast = false,
   });
 }
 
@@ -42,6 +49,7 @@ abstract class MessengerSession implements Listenable {
   List<ContactEntry> get contacts;
   List<Message> get messages;
   Map<String, User> get usersById;
+  ActiveUnicast? get activeUnicast;
 
   ContactEntry? getContact(String userId);
   Future<Object> resolveDrawingPayload(Message message);
@@ -55,17 +63,20 @@ abstract class MessengerSession implements Listenable {
     DrawingPayload payload, {
     ContactEntry? recipient,
   });
+  Future<void> clearActiveUnicast();
   Future<void> markMessageSeen(String messageId);
   Future<void> deleteMessage(Message message);
   Future<void> disposeSession();
 }
 
 /// Production [MessengerSession] backed by [DittoManager], [LocalUserStore],
-/// [AddressBookStore], [MeshConfig], and [MessagesRepository].
+/// [AddressBookStore], [ActiveUnicastStore], [MeshConfig], and
+/// [MessagesRepository].
 class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   final DittoManager _manager;
   final LocalUserStore _localUserStore;
   final AddressBookStore _addressBookStore;
+  final ActiveUnicastStore _activeUnicastStore;
   final MessagesRepository _repository;
   final MeshConfig _meshConfig;
 
@@ -74,6 +85,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   StreamSubscription<PresenceGraph>? _presenceSub;
 
   final Map<String, Future<Object>> _decryptedPayloadCache = {};
+  final Map<String, Set<String>> _inFlightUnicastPeersByBatch = {};
 
   LocalUser _localUser;
   PresenceGraph? _latestGraph;
@@ -88,32 +100,40 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     required DittoManager manager,
     required LocalUserStore localUserStore,
     required AddressBookStore addressBookStore,
+    required ActiveUnicastStore activeUnicastStore,
     required MessagesRepository repository,
     required LocalUser localUser,
     required MeshConfig meshConfig,
   })  : _manager = manager,
         _localUserStore = localUserStore,
         _addressBookStore = addressBookStore,
+        _activeUnicastStore = activeUnicastStore,
         _repository = repository,
         _localUser = localUser,
         _meshConfig = meshConfig,
         _includeCloudPeersForDev = meshConfig.devAllowCloudPeers,
         _latestGraph = repository.latestPresenceGraph {
     _addressBookStore.addListener(_onAddressBookChanged);
+    _activeUnicastStore.addListener(_onActiveUnicastChanged);
     _bindStreams();
     _recomputeNearbyPeers();
+    _rebuildMessages();
+    unawaited(_broadcastActiveUnicastToNewPeers());
   }
 
   static Future<DittoMessengerSession> open({
     DittoManager? manager,
     LocalUserStore localUserStore = const LocalUserStore(),
     AddressBookStore? addressBookStore,
+    ActiveUnicastStore? activeUnicastStore,
     MeshConfig? meshConfig,
   }) async {
     final config = meshConfig ?? MeshConfig.fromDotEnv();
     final dittoManager = manager ?? DittoManager();
     final bookStore = addressBookStore ?? AddressBookStore();
+    final unicastStore = activeUnicastStore ?? ActiveUnicastStore();
     await bookStore.load();
+    await unicastStore.load();
 
     final localUser = await localUserStore.loadOrCreate();
     await dittoManager.open();
@@ -129,6 +149,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       manager: dittoManager,
       localUserStore: localUserStore,
       addressBookStore: bookStore,
+      activeUnicastStore: unicastStore,
       repository: repository,
       localUser: localUser,
       meshConfig: config,
@@ -137,6 +158,19 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
 
   void _onAddressBookChanged() {
     _safeNotify();
+  }
+
+  void _onActiveUnicastChanged() {
+    _rebuildMessages();
+    _safeNotify();
+  }
+
+  void _rebuildMessages() {
+    _messages = buildDisplayMessages(
+      _rawObservedMessages,
+      localUser: _localUser.user,
+      activeUnicast: _activeUnicastStore.activeUnicast,
+    );
   }
 
   void _bindStreams() {
@@ -159,6 +193,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
         localUserId: _localUser.id,
         knownUsersById: _usersById,
       );
+      await _broadcastActiveUnicastToNewPeers();
       _safeNotify();
     });
 
@@ -166,6 +201,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       _latestGraph = graph;
       _recomputeNearbyPeers();
       _safeNotify();
+      unawaited(_broadcastActiveUnicastToNewPeers());
     });
   }
 
@@ -182,7 +218,26 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       }
       parsed.sort((a, b) => b.timestamp.compareTo(a.timestamp));
       _rawObservedMessages = parsed;
-      _messages = collapseOutgoingBatches(parsed, localUserId: _localUser.id);
+
+      final active = _activeUnicastStore.activeUnicast;
+      if (active != null) {
+        final alreadySentTo = parsed
+            .where(
+              (m) =>
+                  !m.deleted &&
+                  m.senderId == _localUser.id &&
+                  m.batchId == active.batchId &&
+                  m.recipientId != null &&
+                  m.recipientId!.isNotEmpty,
+            )
+            .map((m) => m.recipientId!);
+        await _activeUnicastStore.markPeersDelivered(
+          active.batchId,
+          alreadySentTo,
+        );
+      }
+
+      _rebuildMessages();
       await _addressBookStore.enrollFromMessages(
         parsed,
         localUserId: _localUser.id,
@@ -220,6 +275,97 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     }
   }
 
+  /// Sends the local user's [activeUnicast] to any currently reachable mesh
+  /// peers that have not yet received it, guarding against duplicate concurrent
+  /// sends when presence and user streams emit back-to-back.
+  Future<List<Message>> _broadcastActiveUnicastToNewPeers() async {
+    if (_disposed || !_manager.isSyncActive) return const [];
+    final active = _activeUnicastStore.activeUnicast;
+    if (active == null) return const [];
+
+    final batchId = active.batchId;
+    final inFlight =
+        _inFlightUnicastPeersByBatch.putIfAbsent(batchId, () => <String>{});
+    final targets = active.selectUndeliveredPeers(
+      _nearbyPeers,
+      localUserId: _localUser.id,
+      inFlightPeerIds: inFlight,
+    );
+    if (targets.isEmpty) return const [];
+
+    for (final peer in targets) {
+      inFlight.add(peer.userId);
+    }
+
+    final sent = <Message>[];
+    final deliveredIds = <String>[];
+    final now = DateTime.now().toUtc();
+
+    try {
+      for (final peer in targets) {
+        if (_disposed || _activeUnicastStore.activeUnicast?.batchId != batchId) {
+          break;
+        }
+        try {
+          final msg = await _repository.sendUnencryptedMessage(
+            recipientId: peer.userId,
+            drawing: active.drawing,
+            batchId: batchId,
+            timestamp: now,
+          );
+          if (_disposed ||
+              _activeUnicastStore.activeUnicast?.batchId != batchId) {
+            if (msg.id != null) {
+              await _repository.deleteMessage(msg.id!, batchId: batchId);
+            }
+            break;
+          }
+          sent.add(msg);
+          deliveredIds.add(peer.userId);
+        } catch (e) {
+          debugPrint('Failed broadcasting active unicast to ${peer.userId}: $e');
+        } finally {
+          inFlight.remove(peer.userId);
+        }
+      }
+    } finally {
+      for (final peer in targets) {
+        inFlight.remove(peer.userId);
+      }
+      if (inFlight.isEmpty) {
+        _inFlightUnicastPeersByBatch.remove(batchId);
+      }
+    }
+
+    if (deliveredIds.isNotEmpty) {
+      await _activeUnicastStore.markPeersDelivered(batchId, deliveredIds);
+    }
+    return sent;
+  }
+
+  /// Soft-deletes any previous outgoing unicast documents in Ditto so only one
+  /// main unicast from this user stays live in the mesh at a time.
+  Future<void> _retirePreviousUnicasts({String? previousBatchId}) async {
+    final retiredBatches = <String>{};
+    if (previousBatchId != null && previousBatchId.isNotEmpty) {
+      retiredBatches.add(previousBatchId);
+      await _repository.deleteUnicastBatch(previousBatchId);
+    }
+    for (final msg in _rawObservedMessages) {
+      if (msg.deleted || msg.encrypted || msg.senderId != _localUser.id) {
+        continue;
+      }
+      final batch = msg.batchId;
+      if (batch != null && batch.isNotEmpty) {
+        if (retiredBatches.add(batch)) {
+          await _repository.deleteUnicastBatch(batch);
+        }
+      } else if (msg.id != null) {
+        await _repository.deleteMessage(msg.id!);
+      }
+    }
+  }
+
   /// Collapses sibling outgoing unicasts sharing the same `batchId` into a
   /// single representative [Message] so a fan-out to N nearby peers renders as
   /// one Sent card in the sender's Inbox.
@@ -236,6 +382,41 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       }
       result.add(message);
     }
+    return List.unmodifiable(result);
+  }
+
+  /// Builds the Inbox message list enforcing the single-main-unicast contract:
+  /// - Outgoing unencrypted unicasts are represented solely by [activeUnicast]
+  ///   (even when 0 peers have come in range yet).
+  /// - Incoming unencrypted unicasts keep only the newest introduction per
+  ///   remote sender, while all encrypted direct messages are preserved.
+  static List<Message> buildDisplayMessages(
+    List<Message> sortedMessages, {
+    required User localUser,
+    required ActiveUnicast? activeUnicast,
+  }) {
+    final localUserId = localUser.id;
+    final seenIncomingUnicastSenders = <String>{};
+    final result = <Message>[];
+
+    for (final message in sortedMessages) {
+      if (message.deleted) continue;
+      if (message.senderId == localUserId) {
+        if (!message.encrypted) continue;
+        result.add(message);
+        continue;
+      }
+      if (!message.encrypted) {
+        if (!seenIncomingUnicastSenders.add(message.senderId)) continue;
+      }
+      result.add(message);
+    }
+
+    if (activeUnicast != null) {
+      result.add(activeUnicast.toRepresentativeMessage(sender: localUser));
+      result.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    }
+
     return List.unmodifiable(result);
   }
 
@@ -324,6 +505,9 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   Map<String, User> get usersById => _usersById;
 
   @override
+  ActiveUnicast? get activeUnicast => _activeUnicastStore.activeUnicast;
+
+  @override
   void setSyncActive(bool active) {
     if (active) {
       _manager.startSync();
@@ -332,6 +516,9 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     }
     _recomputeNearbyPeers();
     _safeNotify();
+    if (active) {
+      unawaited(_broadcastActiveUnicastToNewPeers());
+    }
   }
 
   @override
@@ -341,6 +528,9 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     _includeCloudPeersForDev = enabled;
     _recomputeNearbyPeers();
     _safeNotify();
+    if (enabled) {
+      unawaited(_broadcastActiveUnicastToNewPeers());
+    }
   }
 
   @override
@@ -357,6 +547,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     await _localUserStore.save(updatedLocal);
     final rebound = await _repository.updateLocalUser(updatedLocal);
     _localUser = updatedLocal;
+    _rebuildMessages();
     if (rebound) {
       _bindMessagesStream();
     }
@@ -373,8 +564,12 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
 
   @override
   Future<void> resetIdentityAndAddressBook() async {
+    final previousBatchId = _activeUnicastStore.activeUnicast?.batchId;
+    await _retirePreviousUnicasts(previousBatchId: previousBatchId);
+    await _activeUnicastStore.clear();
     await _localUserStore.clear();
     await _addressBookStore.clear();
+    _inFlightUnicastPeersByBatch.clear();
     _decryptedPayloadCache.clear();
     _rawObservedMessages = const [];
     _messages = const [];
@@ -384,6 +579,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     await _repository.updateLocalUser(freshLocalUser);
     _bindMessagesStream();
     _recomputeNearbyPeers();
+    _rebuildMessages();
     _safeNotify();
   }
 
@@ -412,15 +608,32 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       return SendSketchResult([encryptedMessage], directRecipient: recipient);
     }
 
-    _recomputeNearbyPeers();
-    if (_nearbyPeers.isEmpty) {
-      return const SendSketchResult([]);
-    }
-    final sent = await _repository.sendNearbyUnicasts(
-      peers: _nearbyPeers,
+    final previous = _activeUnicastStore.activeUnicast;
+    final hadPrevious = previous != null;
+    await _retirePreviousUnicasts(previousBatchId: previous?.batchId);
+
+    final active = await _activeUnicastStore.setUnicast(
       drawing: payload.toJson(),
     );
-    return SendSketchResult(sent);
+    _rebuildMessages();
+    _safeNotify();
+
+    _recomputeNearbyPeers();
+    final sentNow = await _broadcastActiveUnicastToNewPeers();
+    return SendSketchResult(
+      sentNow,
+      activeUnicast: _activeUnicastStore.activeUnicast ?? active,
+      replacedPreviousUnicast: hadPrevious,
+    );
+  }
+
+  @override
+  Future<void> clearActiveUnicast() async {
+    final previous = _activeUnicastStore.activeUnicast;
+    await _activeUnicastStore.clear();
+    await _retirePreviousUnicasts(previousBatchId: previous?.batchId);
+    _rebuildMessages();
+    _safeNotify();
   }
 
   @override
@@ -440,6 +653,12 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     final id = message.id;
     if (id == null) return;
     _decryptedPayloadCache.remove(id);
+
+    if (message.senderId == _localUser.id && !message.encrypted) {
+      await clearActiveUnicast();
+      return;
+    }
+
     final batch =
         message.senderId == _localUser.id ? message.batchId : null;
     _messages = List.unmodifiable(
@@ -459,12 +678,14 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     if (_disposed) return;
     _disposed = true;
     _addressBookStore.removeListener(_onAddressBookChanged);
+    _activeUnicastStore.removeListener(_onActiveUnicastChanged);
     await _presenceSub?.cancel();
     await _messagesSub?.cancel();
     await _usersSub?.cancel();
     _repository.dispose();
     await _manager.close();
     _addressBookStore.dispose();
+    _activeUnicastStore.dispose();
     super.dispose();
   }
 }

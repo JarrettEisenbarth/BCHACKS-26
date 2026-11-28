@@ -142,11 +142,13 @@ class MessagesRepository {
   }
 
   /// Fans out one unencrypted unicast [Message] per peer in [peers], sharing a
-  /// common [batchId] so the sender's Inbox collapses the outgoing fan-out into
-  /// a single sent item.
+  /// common [batchId] so all deliveries of a user's active main unicast stay
+  /// grouped under a single introduction batch.
   Future<List<Message>> sendNearbyUnicasts({
     required Iterable<DiscoveredMeshPeer> peers,
     required Object drawing,
+    String? batchId,
+    DateTime? timestamp,
   }) async {
     final uniqueTargets = <String>{};
     for (final peer in peers) {
@@ -156,8 +158,9 @@ class MessagesRepository {
     }
     if (uniqueTargets.isEmpty) return const [];
 
-    final sharedBatchId = uniqueTargets.length > 1 ? generateId() : null;
-    final now = DateTime.now().toUtc();
+    final sharedBatchId =
+        (batchId != null && batchId.isNotEmpty) ? batchId : generateId();
+    final now = (timestamp ?? DateTime.now()).toUtc();
     final sent = <Message>[];
 
     for (final targetUserId in uniqueTargets) {
@@ -170,6 +173,17 @@ class MessagesRepository {
       sent.add(msg);
     }
     return sent;
+  }
+
+  /// Soft-deletes all outgoing copies belonging to [batchId] when the user
+  /// replaces or clears their main unicast.
+  Future<void> deleteUnicastBatch(String batchId) async {
+    if (batchId.isEmpty) return;
+    await _ditto.store.execute(
+      "UPDATE messages SET deleted = true "
+      "WHERE senderId = :userId AND batchId = :batchId",
+      arguments: {"userId": _localUser.id, "batchId": batchId},
+    );
   }
 
   /// Encrypts [drawing] for [recipient] and inserts the resulting [Message]

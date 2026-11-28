@@ -4,14 +4,16 @@ import '../address_book_store.dart';
 
 /// Compact mobile recipient bar at the top of the Draw tab.
 ///
-/// Defaults to **Nearby mesh** (no receiver specified -> multi-hop nearby
-/// unicasts) and allows choosing any saved peer from the Address Book.
+/// Defaults to **Main unicast** (an introduction sketch automatically broadcast
+/// to all current and future nearby mesh peers until changed) and allows
+/// choosing any saved peer from the Address Book for direct encrypted sketches.
 class RecipientSelector extends StatelessWidget {
   final ContactEntry? selectedRecipient;
   final List<ContactEntry> contacts;
   final int nearbyPeerCount;
   final int maxHops;
   final bool isDevCloudEnabled;
+  final bool hasActiveUnicast;
   final ValueChanged<ContactEntry?> onChanged;
 
   const RecipientSelector({
@@ -21,6 +23,7 @@ class RecipientSelector extends StatelessWidget {
     required this.nearbyPeerCount,
     required this.maxHops,
     required this.isDevCloudEnabled,
+    this.hasActiveUnicast = false,
     required this.onChanged,
   });
 
@@ -62,12 +65,14 @@ class RecipientSelector extends StatelessWidget {
                     Icons.wifi_tethering_rounded,
                     color: Color(0xFF1D4ED8),
                   ),
-                  title: const Text(
-                    'Nearby mesh (no receiver)',
-                    style: TextStyle(fontWeight: FontWeight.w600),
+                  title: Text(
+                    hasActiveUnicast
+                        ? 'Main unicast (replace active intro)'
+                        : 'Main unicast (nearby mesh intro)',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    '$nearbyPeerCount $peerNoun reachable within $maxHops hops · readable by all',
+                    '$nearbyPeerCount $peerNoun within $maxHops hops now · auto-broadcasts to all new peers until changed',
                     style: const TextStyle(fontSize: 12),
                   ),
                   trailing: selectedRecipient == null
@@ -200,11 +205,11 @@ class RecipientSelector extends StatelessWidget {
                         : const Color(0xFF64748B),
               ),
               const SizedBox(width: 8),
-              Expanded(
+                Expanded(
                 child: Text(
                   isDirect
                       ? 'To: ${selectedRecipient!.displayName}'
-                      : 'To: Nearby mesh ($nearbyPeerCount $peerNoun ≤ $maxHops hops)',
+                      : 'Main unicast · $nearbyPeerCount $peerNoun ≤ $maxHops hops',
                   key: const Key('nearby_target_banner'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,

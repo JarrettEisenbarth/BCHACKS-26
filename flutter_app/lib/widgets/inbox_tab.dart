@@ -202,7 +202,7 @@ class _InboxTabState extends State<InboxTab> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Send a nearby unicast or pick a saved contact to exchange encrypted sketches.',
+                          'Set your main unicast introduction for new peers or pick a saved contact to exchange encrypted sketches.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 13,

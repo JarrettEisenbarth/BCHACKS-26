@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:flutter_quickstart/active_unicast_store.dart';
 import 'package:flutter_quickstart/address_book_store.dart';
 import 'package:flutter_quickstart/drawing_model.dart';
 import 'package:flutter_quickstart/main.dart';
@@ -21,6 +22,7 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   bool _syncActive = true;
   final MeshConfig _meshConfig;
   final AddressBookStore _addressBookStore;
+  final ActiveUnicastStore _activeUnicastStore;
   bool _includeCloudPeersForDev;
   List<DiscoveredMeshPeer> _p2pPeers;
   final List<DiscoveredMeshPeer> _cloudPeers;
@@ -32,14 +34,17 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     this._localUser, {
     MeshConfig meshConfig = const MeshConfig(maxHops: 3),
     AddressBookStore? addressBookStore,
+    ActiveUnicastStore? activeUnicastStore,
     List<DiscoveredMeshPeer> p2pPeers = const [],
     List<DiscoveredMeshPeer> cloudPeers = const [],
   })  : _meshConfig = meshConfig,
         _addressBookStore = addressBookStore ?? AddressBookStore(),
+        _activeUnicastStore = activeUnicastStore ?? ActiveUnicastStore(),
         _includeCloudPeersForDev = meshConfig.devAllowCloudPeers,
         _p2pPeers = p2pPeers,
         _cloudPeers = cloudPeers {
     _addressBookStore.addListener(notifyListeners);
+    _activeUnicastStore.addListener(notifyListeners);
   }
 
   @override
@@ -73,13 +78,23 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   @override
   ContactEntry? getContact(String userId) => _addressBookStore.getContact(userId);
 
-  List<Message> get rawWireMessages => List.unmodifiable(_rawMessages);
+  List<Message> get rawWireMessages => List.unmodifiable(
+        _rawMessages.where((m) => !m.deleted),
+      );
 
   @override
-  List<Message> get messages => DittoMessengerSession.collapseOutgoingBatches(
-        _rawMessages,
-        localUserId: _localUser.id,
-      );
+  ActiveUnicast? get activeUnicast => _activeUnicastStore.activeUnicast;
+
+  @override
+  List<Message> get messages {
+    final sorted = List<Message>.of(_rawMessages)
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    return DittoMessengerSession.buildDisplayMessages(
+      sorted,
+      localUser: _localUser.user,
+      activeUnicast: _activeUnicastStore.activeUnicast,
+    );
+  }
 
   @override
   Map<String, User> get usersById => Map.unmodifiable(_usersById);
@@ -99,8 +114,45 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     });
   }
 
-  void setNearbyP2pPeers(List<DiscoveredMeshPeer> peers) {
+  Future<List<Message>> _broadcastActiveUnicastToNewPeers() async {
+    if (!_syncActive) return const [];
+    final active = _activeUnicastStore.activeUnicast;
+    if (active == null) return const [];
+
+    final targets = active.selectUndeliveredPeers(
+      nearbyPeers,
+      localUserId: _localUser.id,
+    );
+    if (targets.isEmpty) return const [];
+
+    final sent = <Message>[];
+    final deliveredIds = <String>[];
+    final now = DateTime.now().toUtc();
+
+    for (final peer in targets) {
+      final msg = Message(
+        id: generateId(),
+        senderId: _localUser.id,
+        recipientId: peer.userId,
+        drawing: active.drawing,
+        encrypted: false,
+        timestamp: now,
+        senderName: _localUser.user.name,
+        senderPublicKey: _localUser.user.publicKey,
+        batchId: active.batchId,
+      );
+      _rawMessages.insert(0, msg);
+      sent.add(msg);
+      deliveredIds.add(peer.userId);
+    }
+    await _activeUnicastStore.markPeersDelivered(active.batchId, deliveredIds);
+    notifyListeners();
+    return sent;
+  }
+
+  Future<void> setNearbyP2pPeers(List<DiscoveredMeshPeer> peers) async {
     _p2pPeers = peers;
+    await _broadcastActiveUnicastToNewPeers();
     notifyListeners();
   }
 
@@ -124,6 +176,9 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   void setSyncActive(bool active) {
     _syncActive = active;
     notifyListeners();
+    if (active) {
+      _broadcastActiveUnicastToNewPeers();
+    }
   }
 
   @override
@@ -131,6 +186,9 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     if (!_meshConfig.devAllowCloudPeers) return;
     _includeCloudPeersForDev = enabled;
     notifyListeners();
+    if (enabled) {
+      _broadcastActiveUnicastToNewPeers();
+    }
   }
 
   @override
@@ -150,8 +208,19 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   Future<void> removeContact(String userId) =>
       _addressBookStore.removeContact(userId);
 
+  void _retireOutgoingUnicasts() {
+    for (var i = 0; i < _rawMessages.length; i++) {
+      final m = _rawMessages[i];
+      if (!m.deleted && !m.encrypted && m.senderId == _localUser.id) {
+        _rawMessages[i] = m.copyWith(deleted: true);
+      }
+    }
+  }
+
   @override
   Future<void> resetIdentityAndAddressBook() async {
+    _retireOutgoingUnicasts();
+    await _activeUnicastStore.clear();
     await _addressBookStore.clear();
     _decryptCache.clear();
     _rawMessages.clear();
@@ -176,28 +245,25 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
       return SendSketchResult([msg], directRecipient: recipient);
     }
 
-    final targets = nearbyPeers;
-    if (targets.isEmpty) {
-      return const SendSketchResult([]);
-    }
-    final batchId = targets.length > 1 ? generateId() : null;
-    final sent = <Message>[];
-    for (final peer in targets) {
-      final msg = Message(
-        id: generateId(),
-        senderId: _localUser.id,
-        recipientId: peer.userId,
-        drawing: payload.toJson(),
-        encrypted: false,
-        senderName: _localUser.user.name,
-        senderPublicKey: _localUser.user.publicKey,
-        batchId: batchId,
-      );
-      _rawMessages.insert(0, msg);
-      sent.add(msg);
-    }
+    final hadPrevious = _activeUnicastStore.hasActiveUnicast;
+    _retireOutgoingUnicasts();
+    final active = await _activeUnicastStore.setUnicast(
+      drawing: payload.toJson(),
+    );
+    final sent = await _broadcastActiveUnicastToNewPeers();
     notifyListeners();
-    return SendSketchResult(sent);
+    return SendSketchResult(
+      sent,
+      activeUnicast: _activeUnicastStore.activeUnicast ?? active,
+      replacedPreviousUnicast: hadPrevious,
+    );
+  }
+
+  @override
+  Future<void> clearActiveUnicast() async {
+    _retireOutgoingUnicasts();
+    await _activeUnicastStore.clear();
+    notifyListeners();
   }
 
   @override
@@ -211,6 +277,10 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
 
   @override
   Future<void> deleteMessage(Message message) async {
+    if (message.senderId == _localUser.id && !message.encrypted) {
+      await clearActiveUnicast();
+      return;
+    }
     if (message.senderId == _localUser.id && message.batchId != null) {
       _rawMessages.removeWhere((m) => m.batchId == message.batchId);
     } else {
@@ -222,7 +292,9 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   @override
   Future<void> disposeSession() async {
     _addressBookStore.removeListener(notifyListeners);
+    _activeUnicastStore.removeListener(notifyListeners);
     _addressBookStore.dispose();
+    _activeUnicastStore.dispose();
   }
 }
 
@@ -432,11 +504,13 @@ void main() {
     );
 
     testWidgets(
-      'preserves drawing when 0 peers are nearby, then fans out plaintext unicasts to reachable peers',
+      'sets one main unicast, auto-broadcasts to all newly discovered peers without duplicates, and replaces previous unicast when changed',
       (WidgetTester tester) async {
         final alice = await LocalUser.generate(name: 'Alice');
         final bob = await LocalUser.generate(name: 'Bob');
         final charlie = await LocalUser.generate(name: 'Charlie');
+        final dana = await LocalUser.generate(name: 'Dana');
+        final eve = await LocalUser.generate(name: 'Eve');
         final session = FakeMessengerSession(
           alice,
           meshConfig: const MeshConfig(maxHops: 3, devAllowCloudPeers: false),
@@ -446,6 +520,7 @@ void main() {
         await tester.pumpWidget(MeshSketchApp(injectedSession: session));
         await tester.pumpAndSettle();
 
+        // 1. Set first main unicast with 0 peers nearby -> succeeds as an introduction!
         await tester.drag(
           find.byKey(const Key('sketch_canvas_surface')),
           const Offset(120, 80),
@@ -456,38 +531,119 @@ void main() {
         await tester.tap(sendBtnFinder);
         await tester.pumpAndSettle();
 
+        expect(session.activeUnicast, isNotNull);
+        final firstBatchId = session.activeUnicast!.batchId;
         expect(session.rawWireMessages, isEmpty);
-        expect(find.textContaining('No nearby mesh peers'), findsOneWidget);
+        expect(find.byKey(const Key('active_unicast_banner')), findsOneWidget);
+        expect(
+          find.textContaining('Main unicast set — broadcasting to all new peers'),
+          findsOneWidget,
+        );
+        expect(session.messages.length, 1);
 
-        session.setNearbyP2pPeers([
-          DiscoveredMeshPeer(
-            userId: bob.id,
-            name: 'Bob',
-            publicKey: bob.user.publicKey,
-            deviceName: 'Pixel 9',
-            hopCount: 1,
-            connectionTypes: const {ConnectionType.bluetooth},
-          ),
-          DiscoveredMeshPeer(
-            userId: charlie.id,
-            name: 'Charlie',
-            publicKey: charlie.user.publicKey,
-            deviceName: 'iPhone 16',
-            hopCount: 2,
-            connectionTypes: const {ConnectionType.p2pWifi},
-          ),
-        ]);
-        await tester.pumpAndSettle();
-
-        await tester.tap(sendBtnFinder);
+        // 2. Bob and Charlie come into range -> both automatically receive Unicasts!
+        final bobPeer = DiscoveredMeshPeer(
+          userId: bob.id,
+          name: 'Bob',
+          publicKey: bob.user.publicKey,
+          deviceName: 'Pixel 9',
+          hopCount: 1,
+          connectionTypes: const {ConnectionType.bluetooth},
+        );
+        final charliePeer = DiscoveredMeshPeer(
+          userId: charlie.id,
+          name: 'Charlie',
+          publicKey: charlie.user.publicKey,
+          deviceName: 'iPhone 16',
+          hopCount: 2,
+          connectionTypes: const {ConnectionType.p2pWifi},
+        );
+        await session.setNearbyP2pPeers([bobPeer, charliePeer]);
         await tester.pumpAndSettle();
 
         expect(session.rawWireMessages.length, 2);
         expect(
-          session.rawWireMessages.every((m) => !m.encrypted),
+          session.rawWireMessages.map((m) => m.recipientId).toSet(),
+          equals({bob.id, charlie.id}),
+        );
+        expect(session.activeUnicast!.deliveredCount, 2);
+
+        // 3. Dana arrives later while Bob stays in range -> ONLY Dana gets a new copy!
+        final danaPeer = DiscoveredMeshPeer(
+          userId: dana.id,
+          name: 'Dana',
+          publicKey: dana.user.publicKey,
+          deviceName: 'Pixel 10',
+          hopCount: 1,
+          connectionTypes: const {ConnectionType.bluetooth},
+        );
+        await session.setNearbyP2pPeers([bobPeer, danaPeer]);
+        await tester.pumpAndSettle();
+
+        expect(session.rawWireMessages.length, 3);
+        expect(
+          session.rawWireMessages.map((m) => m.recipientId).toSet(),
+          equals({bob.id, charlie.id, dana.id}),
+        );
+        expect(session.messages.length, 1);
+
+        // 4. Alice draws a new sketch & taps Replace -> old unicast retired, only 1 main unicast exists!
+        await tester.pump(const Duration(seconds: 4));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('ink_swatch_2')));
+        await tester.pump();
+        await tester.drag(
+          find.byKey(const Key('sketch_canvas_surface')),
+          const Offset(90, 50),
+        );
+        await tester.pump();
+
+        expect(find.text('Replace'), findsOneWidget);
+        await tester.tap(sendBtnFinder);
+        await tester.pumpAndSettle();
+
+        final secondBatchId = session.activeUnicast!.batchId;
+        expect(secondBatchId, isNot(equals(firstBatchId)));
+        // Only the new batch's wire messages are live (sent to currently-nearby Bob & Dana).
+        expect(session.rawWireMessages.length, 2);
+        expect(
+          session.rawWireMessages.every((m) => m.batchId == secondBatchId),
           isTrue,
         );
         expect(session.messages.length, 1);
+        expect(session.messages.single.id, secondBatchId);
+
+        // 5. Eve arrives later -> receives ONLY the updated main unicast!
+        final evePeer = DiscoveredMeshPeer(
+          userId: eve.id,
+          name: 'Eve',
+          publicKey: eve.user.publicKey,
+          deviceName: 'iPad',
+          hopCount: 1,
+          connectionTypes: const {ConnectionType.accessPoint},
+        );
+        await session.setNearbyP2pPeers([bobPeer, danaPeer, evePeer]);
+        await tester.pumpAndSettle();
+
+        expect(session.rawWireMessages.length, 3);
+        expect(
+          session.rawWireMessages
+              .where((m) => m.recipientId == eve.id)
+              .single
+              .batchId,
+          equals(secondBatchId),
+        );
+
+        // 6. Edit loads strokes onto canvas; Clear stops broadcasting and clears Inbox card.
+        await tester.tap(find.byKey(const Key('edit_active_unicast_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Draw with your finger'), findsNothing);
+
+        await tester.tap(find.byKey(const Key('clear_active_unicast_button')));
+        await tester.pumpAndSettle();
+        expect(session.activeUnicast, isNull);
+        expect(find.byKey(const Key('active_unicast_banner')), findsNothing);
+        expect(session.messages, isEmpty);
       },
     );
 

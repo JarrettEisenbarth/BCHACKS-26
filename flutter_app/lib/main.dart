@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
+import 'active_unicast_store.dart';
 import 'address_book_store.dart';
 import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'messenger_session.dart';
 import 'widgets/address_book_tab.dart';
 import 'widgets/drawing_canvas.dart';
+import 'widgets/drawing_preview.dart';
 import 'widgets/inbox_tab.dart';
 import 'widgets/recipient_selector.dart';
 
@@ -261,18 +263,6 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
         recipient: targetContact,
       );
       if (!mounted) return;
-      if (!result.deliveredToAny) {
-        final maxHops = widget.session.meshConfig.maxHops;
-        final devHint = widget.session.meshConfig.devAllowCloudPeers &&
-                !widget.session.includeCloudPeersForDev
-            ? ' Bring a peer closer or enable Cloud Peers (Dev) in Mesh.'
-            : ' Bring another device within $maxHops hops and check Sync Active.';
-        _showSnack(
-          'No nearby mesh peers in range.$devHint',
-          duration: const Duration(seconds: 3),
-        );
-        return;
-      }
 
       _canvasController.clear();
       if (result.isDirect && result.directRecipient != null) {
@@ -280,12 +270,22 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
           'Encrypted sketch sent to ${result.directRecipient!.displayName}',
         );
       } else {
+        final action = result.replacedPreviousUnicast
+            ? 'Main unicast updated'
+            : 'Main unicast set';
         final n = result.recipientCount;
-        _showSnack(
-          n == 1
-              ? 'Unicast sketch sent to 1 nearby peer'
-              : 'Unicast sketch sent to $n nearby peers',
-        );
+        if (n == 0) {
+          _showSnack(
+            '$action — broadcasting to all new peers',
+            duration: const Duration(seconds: 3),
+          );
+        } else {
+          final peerNoun = n == 1 ? 'peer' : 'peers';
+          _showSnack(
+            '$action — sent to $n $peerNoun & broadcasting to new peers',
+            duration: const Duration(seconds: 3),
+          );
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -337,8 +337,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   String _describeMessageHeader(Message message) {
     final myId = widget.session.localUser.id;
     if (message.senderId == myId) {
-      if (message.batchId != null) {
-        return 'Sent to nearby mesh';
+      if (!message.encrypted) {
+        final count = widget.session.activeUnicast?.deliveredCount ?? 0;
+        if (count == 0) {
+          return 'Active unicast · waiting for peers';
+        }
+        final peerNoun = count == 1 ? 'peer' : 'peers';
+        return 'Active unicast · $count $peerNoun reached';
       }
       if (message.recipientId != null) {
         return 'Sent to ${_resolveUserLabel(message.recipientId!)}';
@@ -417,6 +422,8 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                   onDismissMessage: (message) async {
                     final id = message.id;
                     if (id == null) return;
+                    final isOwnUnicast =
+                        message.senderId == myId && !message.encrypted;
                     setState(() {
                       _dismissedIds.add(id);
                       if (message.senderId == myId && message.batchId != null) {
@@ -425,7 +432,9 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                     });
                     await widget.session.deleteMessage(message);
                     if (!mounted) return;
-                    _showSnack('Sketch deleted');
+                    _showSnack(
+                      isOwnUnicast ? 'Cleared active unicast' : 'Sketch deleted',
+                    );
                   },
                 ),
                 _buildMeshTab(),
@@ -481,6 +490,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
 
   Widget _buildDrawTab() {
     final activeRecipient = _selectedRecipient;
+    final activeUnicast = widget.session.activeUnicast;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
@@ -496,6 +506,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                   nearbyPeerCount: widget.session.nearbyPeers.length,
                   maxHops: widget.session.meshConfig.maxHops,
                   isDevCloudEnabled: widget.session.includeCloudPeersForDev,
+                  hasActiveUnicast: activeUnicast != null,
                   onChanged: (contact) =>
                       setState(() => _selectedRecipientId = contact?.userId),
                 ),
@@ -505,6 +516,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                 listenable: _canvasController,
                 builder: (context, _) {
                   final canSend = _canvasController.hasStrokes && !_isSending;
+                  final buttonLabel = _isSending
+                      ? 'Sending'
+                      : activeRecipient != null
+                          ? 'Send'
+                          : activeUnicast != null
+                              ? 'Replace'
+                              : 'Send';
                   return SizedBox(
                     height: 40,
                     child: FilledButton.icon(
@@ -532,11 +550,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                           : Icon(
                               activeRecipient != null
                                   ? Icons.lock_rounded
-                                  : Icons.send_rounded,
+                                  : activeUnicast != null
+                                      ? Icons.published_with_changes_rounded
+                                      : Icons.wifi_tethering_rounded,
                               size: 16,
                             ),
                       label: Text(
-                        _isSending ? 'Sending' : 'Send',
+                        buttonLabel,
                         style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -548,6 +568,23 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
               ),
             ],
           ),
+          if (activeRecipient == null && activeUnicast != null) ...[
+            const SizedBox(height: 8),
+            _ActiveUnicastBanner(
+              activeUnicast: activeUnicast,
+              onLoadIntoCanvas: () {
+                final payload = activeUnicast.drawingPayload;
+                if (payload == null) return;
+                _canvasController.loadPayload(payload);
+                _showSnack('Loaded active unicast onto canvas');
+              },
+              onClear: () async {
+                await widget.session.clearActiveUnicast();
+                if (!mounted) return;
+                _showSnack('Cleared active unicast');
+              },
+            ),
+          ],
           const SizedBox(height: 10),
           Expanded(
             child: DrawingCanvas(controller: _canvasController),
@@ -852,6 +889,105 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _ActiveUnicastBanner extends StatelessWidget {
+  final ActiveUnicast activeUnicast;
+  final VoidCallback onLoadIntoCanvas;
+  final VoidCallback onClear;
+
+  const _ActiveUnicastBanner({
+    required this.activeUnicast,
+    required this.onLoadIntoCanvas,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final delivered = activeUnicast.deliveredCount;
+    final peerNoun = delivered == 1 ? 'peer' : 'peers';
+    final statusText = delivered == 0
+        ? 'Waiting for new peers in mesh range'
+        : 'Sent to $delivered $peerNoun · auto-broadcasts to new peers';
+
+    return Material(
+      key: const Key('active_unicast_banner'),
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(
+          color: const Color(0xFF1D4ED8).withValues(alpha: 0.30),
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: DrawingPreview(
+                rawDrawing: activeUnicast.drawing,
+                borderRadius: 8,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Active main unicast',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1D4ED8),
+                    ),
+                  ),
+                  Text(
+                    statusText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11.5,
+                      color: Color(0xFF475569),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              key: const Key('edit_active_unicast_button'),
+              tooltip: 'Load onto canvas to edit',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              onPressed: onLoadIntoCanvas,
+              icon: const Icon(
+                Icons.edit_outlined,
+                size: 18,
+                color: Color(0xFF1D4ED8),
+              ),
+            ),
+            IconButton(
+              key: const Key('clear_active_unicast_button'),
+              tooltip: 'Stop broadcasting unicast',
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+              padding: EdgeInsets.zero,
+              onPressed: onClear,
+              icon: const Icon(
+                Icons.close_rounded,
+                size: 18,
+                color: Color(0xFFE11D48),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
