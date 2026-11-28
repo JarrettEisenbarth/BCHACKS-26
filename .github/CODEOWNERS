@@ -1,0 +1,5 @@
+# CODEOWNERS for the public getditto/quickstart mirror.
+#
+# This repository is a read-only mirror published by Ditto's SDK release
+# process. The SDK engineers team owns the entire published mirror.
+* @getditto/sdk-engineers
