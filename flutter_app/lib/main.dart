@@ -2,10 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
-import 'drawing_model.dart';
 import 'message.dart';
 import 'messenger_session.dart';
-import 'user.dart';
 import 'widgets/drawing_canvas.dart';
 import 'widgets/drawing_preview.dart';
 
@@ -190,6 +188,7 @@ class MeshMessengerShell extends StatefulWidget {
 
 class _MeshMessengerShellState extends State<MeshMessengerShell> {
   final DrawingCanvasController _canvasController = DrawingCanvasController();
+  final Set<String> _dismissedIds = {};
   late final TextEditingController _nameController;
 
   int _selectedTab = 0;
@@ -486,7 +485,9 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
 
   Widget _buildInboxTab() {
     final myId = widget.session.localUser.id;
-    final filtered = widget.session.messages.where((m) {
+    final filtered = widget.session.messages
+        .where((m) => m.id == null || !_dismissedIds.contains(m.id))
+        .where((m) {
       return switch (_inboxFilter) {
         _InboxFilter.all => true,
         _InboxFilter.received => m.senderId != myId,
@@ -653,7 +654,9 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       background: _buildDeleteBackground(Alignment.centerLeft),
       secondaryBackground: _buildDeleteBackground(Alignment.centerRight),
       onDismissed: (_) async {
-        await widget.session.deleteMessage(message.id!);
+        final id = message.id!;
+        setState(() => _dismissedIds.add(id));
+        await widget.session.deleteMessage(id);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -687,138 +690,142 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
       children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: Colors.white,
+        Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFCBD5E1)),
+            side: const BorderSide(color: Color(0xFFCBD5E1)),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'This device',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0F172A),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'This device',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      key: const Key('display_name_field'),
-                      controller: _nameController,
-                      textInputAction: TextInputAction.done,
-                      decoration: InputDecoration(
-                        labelText: 'Display name',
-                        hintText: 'e.g. Amber Pixel',
-                        isDense: true,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const Key('display_name_field'),
+                        controller: _nameController,
+                        textInputAction: TextInputAction.done,
+                        decoration: InputDecoration(
+                          labelText: 'Display name',
+                          hintText: 'e.g. Amber Pixel',
+                          isDense: true,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  FilledButton(
-                    key: const Key('save_name_button'),
-                    onPressed: () async {
-                      await widget.session.updateDisplayName(
-                        _nameController.text,
-                      );
-                      if (!mounted) return;
-                      FocusScope.of(context).unfocus();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Saved display name'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
-                    },
-                    child: const Text('Save name'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'User ID',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Color(0xFF64748B),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      key: const Key('save_name_button'),
+                      onPressed: () async {
+                        await widget.session.updateDisplayName(
+                          _nameController.text,
+                        );
+                        if (!mounted) return;
+                        FocusScope.of(context).unfocus();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Saved display name'),
+                            duration: Duration(seconds: 2),
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        SelectableText(
-                          user.id,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF0F172A),
+                        );
+                      },
+                      child: const Text('Save name'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'User ID',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF64748B),
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 2),
+                          SelectableText(
+                            user.id,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: 'Copy User ID',
-                    onPressed: () async {
-                      await Clipboard.setData(ClipboardData(text: user.id));
-                      if (!mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Copied User ID'),
-                          duration: Duration(seconds: 2),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 18),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  Icon(
-                    user.publicKey != null
-                        ? Icons.verified_user_outlined
-                        : Icons.warning_amber_rounded,
-                    size: 16,
-                    color: user.publicKey != null
-                        ? const Color(0xFF059669)
-                        : const Color(0xFFD97706),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    user.publicKey != null
-                        ? 'X25519 key pair active'
-                        : 'Missing public key',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF475569),
+                    IconButton(
+                      tooltip: 'Copy User ID',
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: user.id));
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Copied User ID'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 18),
                     ),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Icon(
+                      user.publicKey != null
+                          ? Icons.verified_user_outlined
+                          : Icons.warning_amber_rounded,
+                      size: 16,
+                      color: user.publicKey != null
+                          ? const Color(0xFF059669)
+                          : const Color(0xFFD97706),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      user.publicKey != null
+                          ? 'X25519 key pair active'
+                          : 'Missing public key',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF475569),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
+        Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: const Color(0xFFCBD5E1)),
+            side: const BorderSide(color: Color(0xFFCBD5E1)),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

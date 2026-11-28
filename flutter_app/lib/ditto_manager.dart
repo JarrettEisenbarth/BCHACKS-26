@@ -6,8 +6,7 @@ import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 /// Owns the Ditto instance lifecycle: permissions, config, open,
-/// identity/auth, and sync start/stop. It vends a configured, already-running
-/// Ditto instance for the rest of the app to use and knows nothing about tasks.
+/// identity/auth, sync start/stop, and shutdown.
 class DittoManager {
   final String databaseId =
       dotenv.env['DITTO_DATABASE_ID'] ?? (throw Exception("env not found"));
@@ -21,27 +20,15 @@ class DittoManager {
   /// The ready Ditto instance. Only valid after [open] has completed.
   Ditto get ditto => _ditto!;
 
-  bool get isSyncActive => ditto.sync.isActive;
+  bool get isSyncActive => _ditto?.sync.isActive ?? false;
 
   /// Initializes the Ditto instance with necessary permissions and configuration.
-  /// https://docs.ditto.live/sdk/latest/install-guides/flutter#step-3-import-and-initialize-the-ditto-sdk
-  ///
-  /// This function:
-  /// 1. Requests required Bluetooth and WiFi permissions on mobile platforms (Android/iOS)
-  /// 2. Initializes the Ditto SDK
-  /// 3. Sets up development identity with the provided database ID and token
-  /// 4. Enables peer-to-peer communication on non-web platforms
-  /// 5. Configures the connection to the Ditto server
-  /// 6. Starts sync and returns the configured Ditto instance
   Future<Ditto> open() async {
-    // Skip permissions in test mode - they block integration tests
     const isTestMode = bool.fromEnvironment(
       'INTEGRATION_TEST_MODE',
       defaultValue: false,
     );
 
-    // Only request permissions on mobile platforms (Android/iOS)
-    // Desktop platforms (macOS, Windows, Linux) don't require these permissions
     final isMobilePlatform = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
     if (isMobilePlatform && !isTestMode) {
       await [
@@ -57,7 +44,6 @@ class DittoManager {
     DittoLogger.isEnabled = true;
     DittoLogger.minimumLogLevel = LogLevel.debug;
 
-    //new configuration -  https://docs.ditto.live/sdk/latest/ditto-config
     final config = DittoConfig(
       databaseID: databaseId,
       connect: DittoConfigConnectServer(url: serverUrl),
@@ -80,7 +66,15 @@ class DittoManager {
     return ditto;
   }
 
-  void startSync() => ditto.sync.start();
+  void startSync() => _ditto?.sync.start();
 
-  void stopSync() => ditto.sync.stop();
+  void stopSync() => _ditto?.sync.stop();
+
+  Future<void> close() async {
+    final instance = _ditto;
+    _ditto = null;
+    if (instance != null && !instance.isClosed) {
+      await instance.close();
+    }
+  }
 }

@@ -1,173 +1,238 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:flutter_quickstart/task.dart';
-import 'package:flutter_quickstart/dialog.dart';
+import 'package:flutter_quickstart/drawing_model.dart';
+import 'package:flutter_quickstart/main.dart';
+import 'package:flutter_quickstart/message.dart';
+import 'package:flutter_quickstart/messenger_session.dart';
+import 'package:flutter_quickstart/user.dart';
+import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
+
+class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
+  LocalUser _localUser;
+  bool _syncActive = true;
+  final List<Message> _messages = [];
+  final Map<String, User> _usersById = {};
+
+  FakeMessengerSession(this._localUser);
+
+  @override
+  LocalUser get localUser => _localUser;
+
+  @override
+  String get databaseId => 'test-db-0001';
+
+  @override
+  bool get isSyncActive => _syncActive;
+
+  @override
+  List<Message> get messages => List.unmodifiable(_messages);
+
+  @override
+  Map<String, User> get usersById => Map.unmodifiable(_usersById);
+
+  void simulateIncomingMessage(Message message, {User? senderProfile}) {
+    if (senderProfile != null) {
+      _usersById[senderProfile.id] = senderProfile;
+    }
+    _messages.insert(0, message);
+    notifyListeners();
+  }
+
+  @override
+  void setSyncActive(bool active) {
+    _syncActive = active;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> updateDisplayName(String name) async {
+    _localUser = LocalUser(
+      user: _localUser.user.copyWith(name: name.trim()),
+      keyPair: _localUser.keyPair,
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<Message> sendSketch(DrawingPayload payload) async {
+    final msg = Message(
+      id: generateId(),
+      senderId: _localUser.id,
+      drawing: payload.toJson(),
+    );
+    _messages.insert(0, msg);
+    notifyListeners();
+    return msg;
+  }
+
+  @override
+  Future<void> markMessageSeen(String messageId) async {
+    final idx = _messages.indexWhere((m) => m.id == messageId);
+    if (idx != -1) {
+      _messages[idx] = _messages[idx].copyWith(seen: true);
+      notifyListeners();
+    }
+  }
+
+  @override
+  Future<void> deleteMessage(String messageId) async {
+    _messages.removeWhere((m) => m.id == messageId);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> disposeSession() async {}
+}
 
 void main() {
-  group('Task model', () {
-    test('fromJson creates a Task with correct fields', () {
-      final json = {
-        '_id': '123',
-        'title': 'Buy groceries',
-        'done': false,
-        'deleted': false,
-      };
+  group('DrawingCanvas widget', () {
+    testWidgets('records finger drags, supports undo and clear', (
+      WidgetTester tester,
+    ) async {
+      final controller = DrawingCanvasController();
+      addTearDown(controller.dispose);
 
-      final task = Task.fromJson(json);
-
-      expect(task.id, '123');
-      expect(task.title, 'Buy groceries');
-      expect(task.done, false);
-      expect(task.deleted, false);
-    });
-
-    test('toJson produces correct map', () {
-      const task = Task(
-        id: 'abc',
-        title: 'Walk the dog',
-        done: true,
-        deleted: false,
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 320,
+              height: 400,
+              child: DrawingCanvas(controller: controller),
+            ),
+          ),
+        ),
       );
 
-      final json = task.toJson();
+      expect(find.text('Draw with your finger'), findsOneWidget);
+      expect(controller.hasStrokes, isFalse);
 
-      expect(json['_id'], 'abc');
-      expect(json['title'], 'Walk the dog');
-      expect(json['done'], true);
-      expect(json['deleted'], false);
-    });
+      // Draw first stroke by dragging across the canvas surface.
+      await tester.drag(
+        find.byKey(const Key('sketch_canvas_surface')),
+        const Offset(90, 60),
+      );
+      await tester.pump();
 
-    test('toJson omits null id', () {
-      const task = Task(title: 'New task', done: false, deleted: false);
+      expect(controller.strokes.length, 1);
+      expect(find.text('Draw with your finger'), findsNothing);
 
-      final json = task.toJson();
+      // Select second ink swatch and tap a dot.
+      await tester.tap(find.byKey(const Key('ink_swatch_2')));
+      await tester.pump();
+      await tester.tapAt(
+        tester.getCenter(find.byKey(const Key('sketch_canvas_surface'))),
+      );
+      await tester.pump();
 
-      expect(json.containsKey('_id'), false);
-    });
+      expect(controller.strokes.length, 2);
 
-    test('fromJson and toJson roundtrip', () {
-      final original = {
-        '_id': 'rt-1',
-        'title': 'Roundtrip test',
-        'done': true,
-        'deleted': true,
-      };
+      // Undo removes the dot stroke.
+      await tester.tap(find.byKey(const Key('canvas_undo_button')));
+      await tester.pump();
+      expect(controller.strokes.length, 1);
 
-      final task = Task.fromJson(original);
-      final result = task.toJson();
-
-      expect(result['_id'], original['_id']);
-      expect(result['title'], original['title']);
-      expect(result['done'], original['done']);
-      expect(result['deleted'], original['deleted']);
+      // Clear wipes remaining strokes.
+      await tester.tap(find.byKey(const Key('canvas_clear_button')));
+      await tester.pump();
+      expect(controller.strokes, isEmpty);
+      expect(find.text('Draw with your finger'), findsOneWidget);
     });
   });
 
-  group('Add task dialog', () {
-    testWidgets('shows Add Task title for new task', (
-      WidgetTester tester,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () => showAddTaskDialog(context),
-              child: const Text('Open'),
+  group('MeshMessengerShell end-to-end UI flow', () {
+    testWidgets('draws, sends, displays unread inbox sketches, marks seen, and deletes',
+        (WidgetTester tester) async {
+      final alice = await LocalUser.generate(name: 'Alice');
+      final bob = await LocalUser.generate(name: 'Bob');
+      final session = FakeMessengerSession(alice);
+
+      await tester.pumpWidget(MeshSketchApp(injectedSession: session));
+      await tester.pumpAndSettle();
+
+      // Starts on Draw tab with Send button disabled until user draws.
+      final sendBtnFinder = find.byKey(const Key('send_sketch_button'));
+      expect(tester.widget<FilledButton>(sendBtnFinder).onPressed, isNull);
+
+      // Draw a stroke and send it.
+      await tester.drag(
+        find.byKey(const Key('sketch_canvas_surface')),
+        const Offset(120, 80),
+      );
+      await tester.pump();
+      expect(tester.widget<FilledButton>(sendBtnFinder).onPressed, isNotNull);
+
+      await tester.tap(sendBtnFinder);
+      await tester.pumpAndSettle();
+
+      expect(session.messages.length, 1);
+      expect(find.text('Sketch sent'), findsOneWidget);
+
+      // Simulate an incoming sketch from Bob.
+      final incoming = Message(
+        id: 'msg-from-bob-1',
+        senderId: bob.id,
+        drawing: const DrawingPayload(
+          strokes: [
+            DrawingStroke(
+              colorValue: 0xFFE11D48,
+              strokeWidth: 0.02,
+              points: [DrawingPoint(0.2, 0.2), DrawingPoint(0.8, 0.8)],
             ),
-          ),
-        ),
+          ],
+        ).toJson(),
+      );
+      session.simulateIncomingMessage(incoming, senderProfile: bob.user);
+      await tester.pump();
+
+      // Unread badge shows 1 on Inbox tab.
+      expect(find.text('1'), findsOneWidget);
+
+      // Navigate to Inbox tab.
+      await tester.tap(find.text('Inbox'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('From Bob'), findsOneWidget);
+      expect(find.text('Sent by you'), findsOneWidget);
+
+      // Tapping Bob's message opens preview sheet and marks it seen.
+      await tester.tap(find.byKey(const Key('message_card_msg-from-bob-1')));
+      await tester.pumpAndSettle();
+
+      expect(
+        session.messages.firstWhere((m) => m.id == 'msg-from-bob-1').seen,
+        isTrue,
       );
 
-      await tester.tap(find.text('Open'));
+      // Close modal preview sheet.
+      await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
 
-      expect(find.text('Add Task'), findsWidgets);
-      expect(find.text('Name'), findsOneWidget);
-      expect(find.text('Done'), findsOneWidget);
-      expect(find.text('Cancel'), findsOneWidget);
-    });
-
-    testWidgets('shows Edit Task title when editing existing task', (
-      WidgetTester tester,
-    ) async {
-      const existing = Task(
-        id: '1',
-        title: 'Existing task',
-        done: true,
-        deleted: false,
+      // Swipe to delete Bob's message.
+      await tester.drag(
+        find.byKey(const Key('dismiss_message_msg-from-bob-1')),
+        const Offset(-500, 0),
       );
+      await tester.pumpAndSettle();
+      expect(find.text('From Bob'), findsNothing);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () => showAddTaskDialog(context, existing),
-              child: const Text('Open'),
-            ),
-          ),
-        ),
+      // Navigate to Mesh tab and update display name + sync toggle.
+      await tester.tap(find.text('Mesh'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('display_name_field')),
+        'Alice Mobile',
       );
-
-      await tester.tap(find.text('Open'));
+      await tester.tap(find.byKey(const Key('save_name_button')));
       await tester.pumpAndSettle();
+      expect(session.localUser.user.name, 'Alice Mobile');
 
-      expect(find.text('Edit Task'), findsWidgets);
-      expect(find.text('Existing task'), findsOneWidget);
-    });
-
-    testWidgets('cancel returns null', (WidgetTester tester) async {
-      Task? result;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () async {
-                result = await showAddTaskDialog(context);
-              },
-              child: const Text('Open'),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text('Open'));
+      await tester.tap(find.byKey(const Key('sync_active_switch')));
       await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-
-      expect(result, isNull);
-    });
-
-    testWidgets('submitting returns a Task', (WidgetTester tester) async {
-      Task? result;
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () async {
-                result = await showAddTaskDialog(context);
-              },
-              child: const Text('Open'),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
-
-      await tester.enterText(find.byType(TextField), 'My new task');
-      await tester.tap(find.text('Add Task').last);
-      await tester.pumpAndSettle();
-
-      expect(result, isNotNull);
-      expect(result!.title, 'My new task');
-      expect(result!.done, false);
-      expect(result!.deleted, false);
+      expect(session.isSyncActive, isFalse);
+      expect(find.text('Paused'), findsOneWidget);
     });
   });
 }
