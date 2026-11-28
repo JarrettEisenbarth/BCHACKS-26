@@ -3,11 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
+import 'address_book_store.dart';
 import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'messenger_session.dart';
+import 'widgets/address_book_tab.dart';
 import 'widgets/drawing_canvas.dart';
 import 'widgets/drawing_preview.dart';
+import 'widgets/recipient_selector.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -175,7 +178,7 @@ class _MeshSketchAppState extends State<MeshSketchApp> {
 
 enum _InboxFilter { all, received, sent }
 
-/// Mobile three-tab shell: Draw, Inbox, and Mesh status.
+/// Mobile three-tab shell: Draw, Inbox, and Mesh/Address Book.
 class MeshMessengerShell extends StatefulWidget {
   final MessengerSession session;
 
@@ -196,6 +199,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
 
   int _selectedTab = 0;
   bool _isSending = false;
+  String? _selectedRecipientId;
   _InboxFilter _inboxFilter = _InboxFilter.all;
 
   @override
@@ -213,6 +217,10 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     super.dispose();
   }
 
+  ContactEntry? get _selectedRecipient => _selectedRecipientId == null
+      ? null
+      : widget.session.getContact(_selectedRecipientId!);
+
   bool _isDismissed(Message m) =>
       (m.id != null && _dismissedIds.contains(m.id)) ||
       (m.batchId != null && _dismissedBatchIds.contains(m.batchId));
@@ -221,7 +229,10 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       .where((m) => !_isDismissed(m) && !m.seen && m.senderId != myId)
       .length;
 
-  void _showSnack(String text, {Duration duration = const Duration(seconds: 2)}) {
+  void _showSnack(
+    String text, {
+    Duration duration = const Duration(seconds: 2),
+  }) {
     ScaffoldMessenger.of(context)
       ..removeCurrentSnackBar()
       ..showSnackBar(
@@ -237,9 +248,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     final payload = _canvasController.toPayload();
     if (payload.isEmpty) return;
 
+    final targetContact = _selectedRecipient;
     setState(() => _isSending = true);
     try {
-      final result = await widget.session.sendSketch(payload);
+      final result = await widget.session.sendSketch(
+        payload,
+        recipient: targetContact,
+      );
       if (!mounted) return;
       if (!result.deliveredToAny) {
         final maxHops = widget.session.meshConfig.maxHops;
@@ -255,12 +270,16 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       }
 
       _canvasController.clear();
-      final n = result.recipientCount;
-      _showSnack(
-        n == 1
-            ? 'Unicast sketch sent to 1 nearby peer'
-            : 'Unicast sketch sent to $n nearby peers',
-      );
+      if (result.isDirect && result.directRecipient != null) {
+        _showSnack('Sent sketch to ${result.directRecipient!.displayName}');
+      } else {
+        final n = result.recipientCount;
+        _showSnack(
+          n == 1
+              ? 'Unicast sketch sent to 1 nearby peer'
+              : 'Unicast sketch sent to $n nearby peers',
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       _showSnack('Could not send sketch: $e');
@@ -354,6 +373,10 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       }
       return 'Sent by you';
     }
+    final savedContact = widget.session.getContact(message.senderId);
+    if (savedContact != null) {
+      return 'From ${savedContact.displayName}';
+    }
     final inlineName = message.senderName?.trim();
     if (inlineName != null && inlineName.isNotEmpty) {
       return 'From $inlineName';
@@ -365,6 +388,10 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     if (userId == widget.session.localUser.id) {
       final myName = widget.session.localUser.user.name.trim();
       return myName.isEmpty ? 'You (${_shortId(userId)})' : '$myName (you)';
+    }
+    final contact = widget.session.getContact(userId);
+    if (contact != null) {
+      return contact.displayName;
     }
     final peer = widget.session.usersById[userId];
     if (peer != null && peer.name.trim().isNotEmpty) {
@@ -397,6 +424,12 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
         final myId = widget.session.localUser.id;
         final unread = _unreadCount(widget.session.messages, myId);
 
+        // If the selected contact was deleted, automatically reset to Nearby.
+        if (_selectedRecipientId != null &&
+            widget.session.getContact(_selectedRecipientId!) == null) {
+          _selectedRecipientId = null;
+        }
+
         return Scaffold(
           appBar: AppBar(
             title: const Text('Mesh Sketch'),
@@ -419,8 +452,10 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
           ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _selectedTab,
-            onDestinationSelected: (index) =>
-                setState(() => _selectedTab = index),
+            onDestinationSelected: (index) {
+              ScaffoldMessenger.of(context).removeCurrentSnackBar();
+              setState(() => _selectedTab = index);
+            },
             destinations: [
               const NavigationDestination(
                 icon: Icon(Icons.gesture_rounded),
@@ -463,108 +498,70 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   }
 
   Widget _buildDrawTab() {
-    final nearbyCount = widget.session.nearbyPeers.length;
-    final maxHops = widget.session.meshConfig.maxHops;
-    final peerNoun = nearbyCount == 1 ? 'peer' : 'peers';
+    final activeRecipient = _selectedRecipient;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Material(
-            color: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-              side: const BorderSide(color: Color(0xFFCBD5E1)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              child: Row(
-                children: [
-                  Icon(
-                    Icons.wifi_tethering_rounded,
-                    size: 18,
-                    color: nearbyCount > 0
-                        ? const Color(0xFF1D4ED8)
-                        : const Color(0xFF64748B),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'To: Nearby mesh ($nearbyCount $peerNoun ≤ $maxHops hops)',
-                      key: const Key('nearby_target_banner'),
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF0F172A),
+          Row(
+            children: [
+              Expanded(
+                child: RecipientSelector(
+                  selectedRecipient: activeRecipient,
+                  contacts: widget.session.contacts,
+                  nearbyPeerCount: widget.session.nearbyPeers.length,
+                  maxHops: widget.session.meshConfig.maxHops,
+                  isDevCloudEnabled: widget.session.includeCloudPeersForDev,
+                  onChanged: (contact) =>
+                      setState(() => _selectedRecipientId = contact?.userId),
+                ),
+              ),
+              const SizedBox(width: 8),
+              ListenableBuilder(
+                listenable: _canvasController,
+                builder: (context, _) {
+                  final canSend = _canvasController.hasStrokes && !_isSending;
+                  return SizedBox(
+                    height: 40,
+                    child: FilledButton.icon(
+                      key: const Key('send_sketch_button'),
+                      onPressed: canSend ? _sendCurrentSketch : null,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF1D4ED8),
+                        disabledBackgroundColor: const Color(0xFFCBD5E1),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                       ),
-                    ),
-                  ),
-                  if (widget.session.includeCloudPeersForDev)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD97706).withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: const Text(
-                        'Dev cloud',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFFB45309),
+                      icon: _isSending
+                          ? const SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.send_rounded, size: 17),
+                      label: Text(
+                        _isSending ? 'Sending' : 'Send',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ),
-                ],
+                  );
+                },
               ),
-            ),
+            ],
           ),
           const SizedBox(height: 10),
           Expanded(
             child: DrawingCanvas(controller: _canvasController),
-          ),
-          const SizedBox(height: 10),
-          ListenableBuilder(
-            listenable: _canvasController,
-            builder: (context, _) {
-              final canSend = _canvasController.hasStrokes && !_isSending;
-              return SizedBox(
-                height: 48,
-                child: FilledButton.icon(
-                  key: const Key('send_sketch_button'),
-                  onPressed: canSend ? _sendCurrentSketch : null,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF1D4ED8),
-                    disabledBackgroundColor: const Color(0xFFCBD5E1),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                  ),
-                  icon: _isSending
-                      ? const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.send_rounded, size: 19),
-                  label: Text(
-                    _isSending ? 'Sending...' : 'Send sketch',
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              );
-            },
           ),
         ],
       ),
@@ -758,12 +755,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
         });
         await widget.session.deleteMessage(message);
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Sketch deleted'),
-            duration: Duration(seconds: 2),
-          ),
-        );
+        _showSnack('Sketch deleted');
       },
       child: card,
     );
@@ -790,6 +782,27 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       key: const Key('mesh_scroll_view'),
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
       children: [
+        AddressBookCard(
+          contacts: widget.session.contacts,
+          onComposeToContact: (contact) {
+            ScaffoldMessenger.of(context).removeCurrentSnackBar();
+            setState(() {
+              _selectedRecipientId = contact.userId;
+              _selectedTab = 0;
+            });
+          },
+          onRenameContact: (contact, nickname) async {
+            await widget.session.renameContact(contact.userId, nickname);
+            if (!mounted) return;
+            _showSnack('Updated contact');
+          },
+          onRemoveContact: (contact) async {
+            await widget.session.removeContact(contact.userId);
+            if (!mounted) return;
+            _showSnack('Removed ${contact.displayName}');
+          },
+        ),
+        const SizedBox(height: 12),
         Material(
           color: Colors.white,
           shape: RoundedRectangleBorder(
@@ -894,12 +907,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                         );
                         if (!mounted) return;
                         FocusScope.of(context).unfocus();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Saved display name'),
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
+                        _showSnack('Saved display name');
                       },
                       child: const Text('Save name'),
                     ),
@@ -936,12 +944,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                       onPressed: () async {
                         await Clipboard.setData(ClipboardData(text: user.id));
                         if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Copied User ID'),
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
+                        _showSnack('Copied User ID');
                       },
                       icon: const Icon(Icons.copy_rounded, size: 18),
                     ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:ditto_live/ditto_live.dart';
 import 'package:flutter/foundation.dart';
 
+import 'address_book_store.dart';
 import 'ditto_manager.dart';
 import 'drawing_model.dart';
 import 'local_user_store.dart';
@@ -12,13 +13,20 @@ import 'message.dart';
 import 'messages_repository.dart';
 import 'user.dart';
 
-/// Result of attempting to send a sketch to nearby mesh peers.
+/// Result of sending a sketch either to nearby mesh peers or to a specific
+/// Address Book recipient.
 class SendSketchResult {
   final List<Message> sentMessages;
+  final ContactEntry? directRecipient;
+
   int get recipientCount => sentMessages.length;
   bool get deliveredToAny => sentMessages.isNotEmpty;
+  bool get isDirect => directRecipient != null;
 
-  const SendSketchResult(this.sentMessages);
+  const SendSketchResult(
+    this.sentMessages, {
+    this.directRecipient,
+  });
 }
 
 /// Reactive controller boundary between the Flutter UI and Ditto persistence.
@@ -29,23 +37,31 @@ abstract class MessengerSession implements Listenable {
   MeshConfig get meshConfig;
   bool get includeCloudPeersForDev;
   List<DiscoveredMeshPeer> get nearbyPeers;
+  List<ContactEntry> get contacts;
   List<Message> get messages;
   Map<String, User> get usersById;
 
+  ContactEntry? getContact(String userId);
   void setSyncActive(bool active);
   void setIncludeCloudPeersForDev(bool enabled);
   Future<void> updateDisplayName(String name);
-  Future<SendSketchResult> sendSketch(DrawingPayload payload);
+  Future<void> renameContact(String userId, String? nickname);
+  Future<void> removeContact(String userId);
+  Future<SendSketchResult> sendSketch(
+    DrawingPayload payload, {
+    ContactEntry? recipient,
+  });
   Future<void> markMessageSeen(String messageId);
   Future<void> deleteMessage(Message message);
   Future<void> disposeSession();
 }
 
 /// Production [MessengerSession] backed by [DittoManager], [LocalUserStore],
-/// [MeshConfig], and [MessagesRepository].
+/// [AddressBookStore], [MeshConfig], and [MessagesRepository].
 class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   final DittoManager _manager;
   final LocalUserStore _localUserStore;
+  final AddressBookStore _addressBookStore;
   final MessagesRepository _repository;
   final MeshConfig _meshConfig;
 
@@ -57,6 +73,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   PresenceGraph? _latestGraph;
   bool _includeCloudPeersForDev;
   List<DiscoveredMeshPeer> _nearbyPeers = const [];
+  List<Message> _rawObservedMessages = const [];
   List<Message> _messages = const [];
   Map<String, User> _usersById = const {};
   bool _disposed = false;
@@ -64,16 +81,19 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   DittoMessengerSession._({
     required DittoManager manager,
     required LocalUserStore localUserStore,
+    required AddressBookStore addressBookStore,
     required MessagesRepository repository,
     required LocalUser localUser,
     required MeshConfig meshConfig,
   })  : _manager = manager,
         _localUserStore = localUserStore,
+        _addressBookStore = addressBookStore,
         _repository = repository,
         _localUser = localUser,
         _meshConfig = meshConfig,
         _includeCloudPeersForDev = meshConfig.devAllowCloudPeers,
         _latestGraph = repository.latestPresenceGraph {
+    _addressBookStore.addListener(_onAddressBookChanged);
     _bindStreams();
     _recomputeNearbyPeers();
   }
@@ -81,10 +101,14 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   static Future<DittoMessengerSession> open({
     DittoManager? manager,
     LocalUserStore localUserStore = const LocalUserStore(),
+    AddressBookStore? addressBookStore,
     MeshConfig? meshConfig,
   }) async {
     final config = meshConfig ?? MeshConfig.fromDotEnv();
     final dittoManager = manager ?? DittoManager();
+    final bookStore = addressBookStore ?? AddressBookStore();
+    await bookStore.load();
+
     final localUser = await localUserStore.loadOrCreate();
     await dittoManager.open();
 
@@ -98,14 +122,19 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     return DittoMessengerSession._(
       manager: dittoManager,
       localUserStore: localUserStore,
+      addressBookStore: bookStore,
       repository: repository,
       localUser: localUser,
       meshConfig: config,
     );
   }
 
+  void _onAddressBookChanged() {
+    _safeNotify();
+  }
+
   void _bindStreams() {
-    _messagesSub = _repository.messageChanges?.listen((result) {
+    _messagesSub = _repository.messageChanges?.listen((result) async {
       final parsed = <Message>[];
       for (final item in result.items) {
         try {
@@ -115,11 +144,17 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
         }
       }
       parsed.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+      _rawObservedMessages = parsed;
       _messages = collapseOutgoingBatches(parsed, localUserId: _localUser.id);
+      await _addressBookStore.enrollFromMessages(
+        parsed,
+        localUserId: _localUser.id,
+        knownUsersById: _usersById,
+      );
       _safeNotify();
     });
 
-    _usersSub = _repository.userChanges?.listen((result) {
+    _usersSub = _repository.userChanges?.listen((result) async {
       final map = <String, User>{};
       for (final item in result.items) {
         try {
@@ -131,6 +166,11 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       }
       _usersById = Map.unmodifiable(map);
       _recomputeNearbyPeers();
+      await _addressBookStore.enrollFromMessages(
+        _rawObservedMessages,
+        localUserId: _localUser.id,
+        knownUsersById: _usersById,
+      );
       _safeNotify();
     });
 
@@ -214,6 +254,12 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   List<DiscoveredMeshPeer> get nearbyPeers => _nearbyPeers;
 
   @override
+  List<ContactEntry> get contacts => _addressBookStore.contacts;
+
+  @override
+  ContactEntry? getContact(String userId) => _addressBookStore.getContact(userId);
+
+  @override
   List<Message> get messages => _messages;
 
   @override
@@ -257,7 +303,26 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
-  Future<SendSketchResult> sendSketch(DrawingPayload payload) async {
+  Future<void> renameContact(String userId, String? nickname) =>
+      _addressBookStore.setNickname(userId, nickname);
+
+  @override
+  Future<void> removeContact(String userId) =>
+      _addressBookStore.removeContact(userId);
+
+  @override
+  Future<SendSketchResult> sendSketch(
+    DrawingPayload payload, {
+    ContactEntry? recipient,
+  }) async {
+    if (recipient != null) {
+      final msg = await _repository.sendUnencryptedMessage(
+        recipientId: recipient.userId,
+        drawing: payload.toJson(),
+      );
+      return SendSketchResult([msg], directRecipient: recipient);
+    }
+
     _recomputeNearbyPeers();
     if (_nearbyPeers.isEmpty) {
       return const SendSketchResult([]);
@@ -303,11 +368,13 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   Future<void> disposeSession() async {
     if (_disposed) return;
     _disposed = true;
+    _addressBookStore.removeListener(_onAddressBookChanged);
     await _presenceSub?.cancel();
     await _messagesSub?.cancel();
     await _usersSub?.cancel();
     _repository.dispose();
     await _manager.close();
+    _addressBookStore.dispose();
     super.dispose();
   }
 }

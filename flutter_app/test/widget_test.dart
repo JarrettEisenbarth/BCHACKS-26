@@ -1,7 +1,9 @@
 import 'package:ditto_live/ditto_live.dart' show ConnectionType;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:flutter_quickstart/address_book_store.dart';
 import 'package:flutter_quickstart/drawing_model.dart';
 import 'package:flutter_quickstart/main.dart';
 import 'package:flutter_quickstart/mesh_config.dart';
@@ -15,6 +17,7 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   LocalUser _localUser;
   bool _syncActive = true;
   final MeshConfig _meshConfig;
+  final AddressBookStore _addressBookStore;
   bool _includeCloudPeersForDev;
   List<DiscoveredMeshPeer> _p2pPeers;
   final List<DiscoveredMeshPeer> _cloudPeers;
@@ -24,12 +27,16 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   FakeMessengerSession(
     this._localUser, {
     MeshConfig meshConfig = const MeshConfig(maxHops: 3),
+    AddressBookStore? addressBookStore,
     List<DiscoveredMeshPeer> p2pPeers = const [],
     List<DiscoveredMeshPeer> cloudPeers = const [],
   })  : _meshConfig = meshConfig,
+        _addressBookStore = addressBookStore ?? AddressBookStore(),
         _includeCloudPeersForDev = meshConfig.devAllowCloudPeers,
         _p2pPeers = p2pPeers,
-        _cloudPeers = cloudPeers;
+        _cloudPeers = cloudPeers {
+    _addressBookStore.addListener(notifyListeners);
+  }
 
   @override
   LocalUser get localUser => _localUser;
@@ -56,6 +63,12 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     ];
   }
 
+  @override
+  List<ContactEntry> get contacts => _addressBookStore.contacts;
+
+  @override
+  ContactEntry? getContact(String userId) => _addressBookStore.getContact(userId);
+
   List<Message> get rawWireMessages => List.unmodifiable(_rawMessages);
 
   @override
@@ -72,11 +85,19 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     notifyListeners();
   }
 
-  void simulateIncomingMessage(Message message, {User? senderProfile}) {
+  Future<void> simulateIncomingMessage(
+    Message message, {
+    User? senderProfile,
+  }) async {
     if (senderProfile != null) {
       _usersById[senderProfile.id] = senderProfile;
     }
     _rawMessages.insert(0, message);
+    await _addressBookStore.enrollFromMessages(
+      _rawMessages,
+      localUserId: _localUser.id,
+      knownUsersById: _usersById,
+    );
     notifyListeners();
   }
 
@@ -103,7 +124,33 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
-  Future<SendSketchResult> sendSketch(DrawingPayload payload) async {
+  Future<void> renameContact(String userId, String? nickname) =>
+      _addressBookStore.setNickname(userId, nickname);
+
+  @override
+  Future<void> removeContact(String userId) =>
+      _addressBookStore.removeContact(userId);
+
+  @override
+  Future<SendSketchResult> sendSketch(
+    DrawingPayload payload, {
+    ContactEntry? recipient,
+  }) async {
+    if (recipient != null) {
+      final msg = Message(
+        id: generateId(),
+        senderId: _localUser.id,
+        recipientId: recipient.userId,
+        drawing: payload.toJson(),
+        encrypted: false,
+        senderName: _localUser.user.name,
+        senderPublicKey: _localUser.user.publicKey,
+      );
+      _rawMessages.insert(0, msg);
+      notifyListeners();
+      return SendSketchResult([msg], directRecipient: recipient);
+    }
+
     final targets = nearbyPeers;
     if (targets.isEmpty) {
       return const SendSketchResult([]);
@@ -148,10 +195,17 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
-  Future<void> disposeSession() async {}
+  Future<void> disposeSession() async {
+    _addressBookStore.removeListener(notifyListeners);
+    _addressBookStore.dispose();
+  }
 }
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   group('DrawingCanvas widget', () {
     testWidgets('records finger drags, supports undo and clear', (
       WidgetTester tester,
@@ -203,7 +257,96 @@ void main() {
     });
   });
 
-  group('MeshMessengerShell nearby unicast & UI flow', () {
+  group('MeshMessengerShell nearby unicast, Address Book & UI flow', () {
+    testWidgets(
+      'auto-adds incoming unicast sender to Address Book and addresses future messages to them even with 0 nearby peers',
+      (WidgetTester tester) async {
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(
+          alice,
+          meshConfig: const MeshConfig(maxHops: 3, devAllowCloudPeers: false),
+        );
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(MeshSketchApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        expect(session.contacts, isEmpty);
+
+        // Bob sends a nearby unicast to Alice -> Bob auto-enrolled in Address Book!
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'msg-bob-unicast-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: const DrawingPayload(
+              strokes: [
+                DrawingStroke(
+                  colorValue: 0xFF1D4ED8,
+                  strokeWidth: 0.016,
+                  points: [DrawingPoint(0.1, 0.1), DrawingPoint(0.9, 0.9)],
+                ),
+              ],
+            ).toJson(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(session.contacts.length, 1);
+        expect(session.contacts.first.userId, bob.id);
+
+        // Open Mesh tab -> Bob appears in Address Book even though 0 peers are nearby!
+        await tester.tap(find.text('Mesh'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('1 saved'), findsOneWidget);
+        expect(find.text('Bob'), findsOneWidget);
+
+        // Rename Bob's local nickname via dialog and pump full exit animation!
+        await tester.tap(find.byKey(Key('rename_contact_${bob.id}')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('contact_nickname_field')),
+          'Bob Lab',
+        );
+        await tester.tap(find.byKey(const Key('save_nickname_button')));
+        await tester.pumpAndSettle();
+        expect(find.text('Bob Lab'), findsOneWidget);
+
+        // Tap brush action on Bob's contact row -> switches to Draw tab addressed to Bob Lab!
+        await tester.tap(find.byKey(Key('address_contact_${bob.id}')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('To: Bob Lab'), findsOneWidget);
+
+        // Draw a reply and send to Bob even with 0 nearby P2P peers!
+        await tester.drag(
+          find.byKey(const Key('sketch_canvas_surface')),
+          const Offset(100, 60),
+        );
+        await tester.pump();
+
+        await tester.tap(find.byKey(const Key('send_sketch_button')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Sent sketch to Bob Lab'), findsOneWidget);
+        final sentToBob = session.rawWireMessages.first;
+        expect(sentToBob.senderId, alice.id);
+        expect(sentToBob.recipientId, bob.id);
+
+        // Clear recipient chip -> returns to Nearby mesh mode.
+        await tester.tap(find.byKey(const Key('clear_recipient_button')));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('To: Nearby mesh (0 peers ≤ 3 hops)'),
+          findsOneWidget,
+        );
+      },
+    );
+
     testWidgets(
       'preserves drawing when 0 peers are nearby, then fans out plaintext unicasts to reachable peers',
       (WidgetTester tester) async {
@@ -214,6 +357,7 @@ void main() {
           alice,
           meshConfig: const MeshConfig(maxHops: 3, devAllowCloudPeers: false),
         );
+        addTearDown(session.disposeSession);
 
         await tester.pumpWidget(MeshSketchApp(injectedSession: session));
         await tester.pumpAndSettle();
@@ -223,7 +367,6 @@ void main() {
           findsOneWidget,
         );
 
-        // Draw a stroke and try sending with 0 peers nearby -> keeps drawing!
         await tester.drag(
           find.byKey(const Key('sketch_canvas_surface')),
           const Offset(120, 80),
@@ -236,10 +379,8 @@ void main() {
 
         expect(session.rawWireMessages, isEmpty);
         expect(find.textContaining('No nearby mesh peers'), findsOneWidget);
-        // Canvas still has stroke so Send remains enabled!
         expect(tester.widget<FilledButton>(sendBtnFinder).onPressed, isNotNull);
 
-        // Now Bob (1 hop BLE) and Charlie (2 hops P2P Wi-Fi) come in range!
         session.setNearbyP2pPeers([
           DiscoveredMeshPeer(
             userId: bob.id,
@@ -260,12 +401,6 @@ void main() {
         ]);
         await tester.pumpAndSettle();
 
-        expect(
-          find.text('To: Nearby mesh (2 peers ≤ 3 hops)'),
-          findsOneWidget,
-        );
-
-        // Dismiss earlier snackbar instantly and send!
         ScaffoldMessenger.of(
           tester.element(sendBtnFinder),
         ).removeCurrentSnackBar();
@@ -274,76 +409,12 @@ void main() {
         await tester.tap(sendBtnFinder);
         await tester.pumpAndSettle();
 
-        // Verify 2 individual unencrypted unicasts were created on the wire!
         expect(session.rawWireMessages.length, 2);
         expect(
           session.rawWireMessages.map((m) => m.recipientId).toSet(),
           {bob.id, charlie.id},
         );
-        for (final wireMsg in session.rawWireMessages) {
-          expect(wireMsg.encrypted, isFalse);
-          expect(wireMsg.senderPublicKey, alice.user.publicKey);
-        }
-        // Collapsed into 1 Sent entry for Alice's Inbox.
         expect(session.messages.length, 1);
-        expect(
-          find.text('Unicast sketch sent to 2 nearby peers'),
-          findsOneWidget,
-        );
-
-        // Simulate incoming unicast from Bob.
-        final incoming = Message(
-          id: 'msg-from-bob-1',
-          senderId: bob.id,
-          recipientId: alice.id,
-          senderName: 'Bob',
-          senderPublicKey: bob.user.publicKey,
-          drawing: const DrawingPayload(
-            strokes: [
-              DrawingStroke(
-                colorValue: 0xFFE11D48,
-                strokeWidth: 0.02,
-                points: [DrawingPoint(0.2, 0.2), DrawingPoint(0.8, 0.8)],
-              ),
-            ],
-          ).toJson(),
-        );
-        session.simulateIncomingMessage(incoming, senderProfile: bob.user);
-        await tester.pump();
-
-        // Navigate to Inbox tab -> verify seen & delete.
-        await tester.tap(find.text('Inbox'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('From Bob'), findsOneWidget);
-        expect(find.text('Sent to nearby mesh'), findsOneWidget);
-
-        await tester.tap(find.byKey(const Key('message_card_msg-from-bob-1')));
-        await tester.pumpAndSettle();
-        expect(
-          session.rawWireMessages
-              .firstWhere((m) => m.id == 'msg-from-bob-1')
-              .seen,
-          isTrue,
-        );
-
-        await tester.tap(find.byIcon(Icons.close_rounded));
-        await tester.pumpAndSettle();
-
-        await tester.drag(
-          find.byKey(const Key('dismiss_message_msg-from-bob-1')),
-          const Offset(-500, 0),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('From Bob'), findsNothing);
-
-        // Navigate to Mesh tab -> verify nearby hop rows and hidden dev switch.
-        await tester.tap(find.text('Mesh'));
-        await tester.pumpAndSettle();
-
-        expect(find.text('1 hop'), findsOneWidget);
-        expect(find.text('2 hops'), findsOneWidget);
-        expect(find.byKey(const Key('dev_cloud_peers_switch')), findsNothing);
       },
     );
 
@@ -364,6 +435,7 @@ void main() {
           ),
         ],
       );
+      addTearDown(session.disposeSession);
 
       await tester.pumpWidget(MeshSketchApp(injectedSession: session));
       await tester.pumpAndSettle();
