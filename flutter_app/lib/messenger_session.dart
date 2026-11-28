@@ -6,40 +6,57 @@ import 'package:flutter/foundation.dart';
 import 'ditto_manager.dart';
 import 'drawing_model.dart';
 import 'local_user_store.dart';
+import 'mesh_config.dart';
+import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'messages_repository.dart';
 import 'user.dart';
 
+/// Result of attempting to send a sketch to nearby mesh peers.
+class SendSketchResult {
+  final List<Message> sentMessages;
+  int get recipientCount => sentMessages.length;
+  bool get deliveredToAny => sentMessages.isNotEmpty;
+
+  const SendSketchResult(this.sentMessages);
+}
+
 /// Reactive controller boundary between the Flutter UI and Ditto persistence.
-///
-/// Keeping this interface clean lets widget tests exercise the full multi-tab
-/// drawing/inbox/mesh experience deterministically without native FFI setup.
 abstract class MessengerSession implements Listenable {
   LocalUser get localUser;
   String get databaseId;
   bool get isSyncActive;
+  MeshConfig get meshConfig;
+  bool get includeCloudPeersForDev;
+  List<DiscoveredMeshPeer> get nearbyPeers;
   List<Message> get messages;
   Map<String, User> get usersById;
 
   void setSyncActive(bool active);
+  void setIncludeCloudPeersForDev(bool enabled);
   Future<void> updateDisplayName(String name);
-  Future<Message> sendSketch(DrawingPayload payload);
+  Future<SendSketchResult> sendSketch(DrawingPayload payload);
   Future<void> markMessageSeen(String messageId);
-  Future<void> deleteMessage(String messageId);
+  Future<void> deleteMessage(Message message);
   Future<void> disposeSession();
 }
 
 /// Production [MessengerSession] backed by [DittoManager], [LocalUserStore],
-/// and [MessagesRepository].
+/// [MeshConfig], and [MessagesRepository].
 class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   final DittoManager _manager;
   final LocalUserStore _localUserStore;
   final MessagesRepository _repository;
+  final MeshConfig _meshConfig;
 
   StreamSubscription<QueryResult>? _messagesSub;
   StreamSubscription<QueryResult>? _usersSub;
+  StreamSubscription<PresenceGraph>? _presenceSub;
 
   LocalUser _localUser;
+  PresenceGraph? _latestGraph;
+  bool _includeCloudPeersForDev;
+  List<DiscoveredMeshPeer> _nearbyPeers = const [];
   List<Message> _messages = const [];
   Map<String, User> _usersById = const {};
   bool _disposed = false;
@@ -49,17 +66,24 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     required LocalUserStore localUserStore,
     required MessagesRepository repository,
     required LocalUser localUser,
+    required MeshConfig meshConfig,
   })  : _manager = manager,
         _localUserStore = localUserStore,
         _repository = repository,
-        _localUser = localUser {
+        _localUser = localUser,
+        _meshConfig = meshConfig,
+        _includeCloudPeersForDev = meshConfig.devAllowCloudPeers,
+        _latestGraph = repository.latestPresenceGraph {
     _bindStreams();
+    _recomputeNearbyPeers();
   }
 
   static Future<DittoMessengerSession> open({
     DittoManager? manager,
     LocalUserStore localUserStore = const LocalUserStore(),
+    MeshConfig? meshConfig,
   }) async {
+    final config = meshConfig ?? MeshConfig.fromDotEnv();
     final dittoManager = manager ?? DittoManager();
     final localUser = await localUserStore.loadOrCreate();
     await dittoManager.open();
@@ -76,6 +100,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       localUserStore: localUserStore,
       repository: repository,
       localUser: localUser,
+      meshConfig: config,
     );
   }
 
@@ -90,7 +115,7 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
         }
       }
       parsed.sort((a, b) => b.timestamp.compareTo(a.timestamp));
-      _messages = List.unmodifiable(parsed);
+      _messages = collapseOutgoingBatches(parsed, localUserId: _localUser.id);
       _safeNotify();
     });
 
@@ -105,8 +130,62 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
         }
       }
       _usersById = Map.unmodifiable(map);
+      _recomputeNearbyPeers();
       _safeNotify();
     });
+
+    _presenceSub = _repository.presenceChanges.listen((graph) {
+      _latestGraph = graph;
+      _recomputeNearbyPeers();
+      _safeNotify();
+    });
+  }
+
+  void _recomputeNearbyPeers() {
+    if (!_manager.isSyncActive) {
+      _nearbyPeers = const [];
+      return;
+    }
+    final graph = _latestGraph ?? _safeGraphFallback();
+    if (graph == null) {
+      _nearbyPeers = const [];
+      return;
+    }
+    _nearbyPeers = MeshPeerResolver.resolveReachablePeers(
+      graph: graph,
+      localUserId: _localUser.id,
+      maxHops: _meshConfig.maxHops,
+      allowCloudForDev:
+          _meshConfig.devAllowCloudPeers && _includeCloudPeersForDev,
+      knownUsersById: _usersById,
+    );
+  }
+
+  PresenceGraph? _safeGraphFallback() {
+    try {
+      return _manager.ditto.presence.graph;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Collapses sibling outgoing unicasts sharing the same `batchId` into a
+  /// single representative [Message] so a fan-out to N nearby peers renders as
+  /// one Sent card in the sender's Inbox.
+  static List<Message> collapseOutgoingBatches(
+    List<Message> sortedMessages, {
+    required String localUserId,
+  }) {
+    final seenBatchIds = <String>{};
+    final result = <Message>[];
+    for (final message in sortedMessages) {
+      final batch = message.batchId;
+      if (message.senderId == localUserId && batch != null && batch.isNotEmpty) {
+        if (!seenBatchIds.add(batch)) continue;
+      }
+      result.add(message);
+    }
+    return List.unmodifiable(result);
   }
 
   void _safeNotify() {
@@ -125,6 +204,16 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   bool get isSyncActive => _manager.isSyncActive;
 
   @override
+  MeshConfig get meshConfig => _meshConfig;
+
+  @override
+  bool get includeCloudPeersForDev =>
+      _meshConfig.devAllowCloudPeers && _includeCloudPeersForDev;
+
+  @override
+  List<DiscoveredMeshPeer> get nearbyPeers => _nearbyPeers;
+
+  @override
   List<Message> get messages => _messages;
 
   @override
@@ -137,13 +226,26 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     } else {
       _manager.stopSync();
     }
+    _recomputeNearbyPeers();
+    _safeNotify();
+  }
+
+  @override
+  void setIncludeCloudPeersForDev(bool enabled) {
+    if (!_meshConfig.devAllowCloudPeers) return;
+    if (_includeCloudPeersForDev == enabled) return;
+    _includeCloudPeersForDev = enabled;
+    _recomputeNearbyPeers();
     _safeNotify();
   }
 
   @override
   Future<void> updateDisplayName(String name) async {
     final trimmed = name.trim();
-    final updatedUser = _localUser.user.copyWith(name: trimmed);
+    final safeName = trimmed.length <= MeshPeerResolver.maxDisplayNameChars
+        ? trimmed
+        : trimmed.substring(0, MeshPeerResolver.maxDisplayNameChars);
+    final updatedUser = _localUser.user.copyWith(name: safeName);
     final updatedLocal = LocalUser(
       user: updatedUser,
       keyPair: _localUser.keyPair,
@@ -155,10 +257,16 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
-  Future<Message> sendSketch(DrawingPayload payload) {
-    return _repository.sendUnencryptedMessage(
+  Future<SendSketchResult> sendSketch(DrawingPayload payload) async {
+    _recomputeNearbyPeers();
+    if (_nearbyPeers.isEmpty) {
+      return const SendSketchResult([]);
+    }
+    final sent = await _repository.sendNearbyUnicasts(
+      peers: _nearbyPeers,
       drawing: payload.toJson(),
     );
+    return SendSketchResult(sent);
   }
 
   @override
@@ -174,18 +282,28 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
-  Future<void> deleteMessage(String messageId) async {
+  Future<void> deleteMessage(Message message) async {
+    final id = message.id;
+    if (id == null) return;
+    final batch =
+        message.senderId == _localUser.id ? message.batchId : null;
     _messages = List.unmodifiable(
-      _messages.where((m) => m.id != messageId),
+      _messages.where((m) {
+        if (batch != null && batch.isNotEmpty) {
+          return m.batchId != batch;
+        }
+        return m.id != id;
+      }),
     );
     _safeNotify();
-    await _repository.deleteMessage(messageId);
+    await _repository.deleteMessage(id, batchId: batch);
   }
 
   @override
   Future<void> disposeSession() async {
     if (_disposed) return;
     _disposed = true;
+    await _presenceSub?.cancel();
     await _messagesSub?.cancel();
     await _usersSub?.cancel();
     _repository.dispose();

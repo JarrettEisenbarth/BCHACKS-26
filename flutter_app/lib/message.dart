@@ -20,6 +20,19 @@ class Message {
   final bool deleted;
   final DateTime timestamp;
 
+  /// Optional sender display name attached on outgoing unicasts so peers can
+  /// identify and enroll the sender immediately upon receipt.
+  final String? senderName;
+
+  /// Optional base64 X25519 public key attached on unencrypted nearby unicasts
+  /// so recipients can address encrypted messages back without waiting on the
+  /// `users` collection.
+  final String? senderPublicKey;
+
+  /// Optional identifier grouping multiple nearby-unicast copies created from
+  /// a single unaddressed send action.
+  final String? batchId;
+
   Message({
     this.id,
     required this.senderId,
@@ -29,6 +42,9 @@ class Message {
     this.seen = false,
     this.deleted = false,
     DateTime? timestamp,
+    this.senderName,
+    this.senderPublicKey,
+    this.batchId,
   }) : timestamp = timestamp ?? DateTime.now().toUtc();
 
   /// Creates an unencrypted [Message] addressed using [User] instances instead
@@ -41,6 +57,7 @@ class Message {
     bool seen = false,
     bool deleted = false,
     DateTime? timestamp,
+    String? batchId,
   }) =>
       Message(
         id: id,
@@ -50,6 +67,9 @@ class Message {
         seen: seen,
         deleted: deleted,
         timestamp: timestamp,
+        senderName: sender.name.trim().isEmpty ? null : sender.name.trim(),
+        senderPublicKey: sender.publicKey,
+        batchId: batchId,
       );
 
   /// Creates an end-to-end encrypted [Message] addressed from [sender] to
@@ -71,6 +91,7 @@ class Message {
       sender: sender,
       recipient: recipient,
     );
+    final trimmedName = sender.user.name.trim();
     return Message(
       id: id,
       senderId: sender.id,
@@ -80,6 +101,8 @@ class Message {
       seen: seen,
       deleted: deleted,
       timestamp: timestamp,
+      senderName: trimmedName.isEmpty ? null : trimmedName,
+      senderPublicKey: sender.user.publicKey,
     );
   }
 
@@ -114,6 +137,9 @@ class Message {
         seen: json['seen'] as bool? ?? false,
         deleted: json['deleted'] as bool? ?? false,
         timestamp: DateTime.parse(json['timestamp'] as String),
+        senderName: json['senderName'] as String?,
+        senderPublicKey: json['senderPublicKey'] as String?,
+        batchId: json['batchId'] as String?,
       );
 
   Map<String, dynamic> toJson() => {
@@ -125,6 +151,9 @@ class Message {
         'seen': seen,
         'deleted': deleted,
         'timestamp': timestamp.toUtc().toIso8601String(),
+        if (senderName != null) 'senderName': senderName,
+        if (senderPublicKey != null) 'senderPublicKey': senderPublicKey,
+        if (batchId != null) 'batchId': batchId,
       };
 
   Message copyWith({
@@ -136,6 +165,9 @@ class Message {
     bool? seen,
     bool? deleted,
     DateTime? timestamp,
+    String? senderName,
+    String? senderPublicKey,
+    String? batchId,
   }) =>
       Message(
         id: id ?? this.id,
@@ -146,5 +178,8 @@ class Message {
         seen: seen ?? this.seen,
         deleted: deleted ?? this.deleted,
         timestamp: timestamp ?? this.timestamp,
+        senderName: senderName ?? this.senderName,
+        senderPublicKey: senderPublicKey ?? this.senderPublicKey,
+        batchId: batchId ?? this.batchId,
       );
 }

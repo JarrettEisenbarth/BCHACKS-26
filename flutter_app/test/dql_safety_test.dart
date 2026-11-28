@@ -33,6 +33,11 @@ void main() {
         contains(':id'),
         reason: 'WHERE _id = :id binding missing',
       );
+      expect(
+        source,
+        contains(':batchId'),
+        reason: 'WHERE batchId = :batchId binding missing',
+      );
     });
 
     test('no Dart string interpolation inside DQL queries', () {

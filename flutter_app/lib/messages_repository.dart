@@ -1,18 +1,23 @@
+import 'dart:async';
+
 import 'package:ditto_live/ditto_live.dart';
 
+import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'user.dart';
 
-/// Owns the `users` and `messages` collections against a ready [Ditto]
-/// instance.
+/// Owns the `users` and `messages` collections plus Ditto `presence` metadata
+/// against a ready [Ditto] instance.
 ///
 /// Mesh relay design:
 /// - Subscriptions sync **all** `users` and `messages` documents across peers
-///   so intermediate devices automatically store-and-forward messages across the
-///   Ditto mesh to reach the intended recipient.
-/// - Local observers only surface messages addressed to, sent by, or unaddressed
-///   for the current [LocalUser], and addressed messages can be end-to-end
-///   encrypted via [Message.createEncrypted] so relay devices cannot read them.
+///   so intermediate devices automatically store-and-forward messages across
+///   multi-hop P2P links.
+/// - Unaddressed messages are fanned out as individual unencrypted unicast
+///   documents (`recipientId = peer.userId`, `encrypted = false`) to every peer
+///   currently reachable within `maxHops` in the [PresenceGraph].
+/// - Local observers only surface messages explicitly addressed to or sent by
+///   the current [LocalUser].
 class MessagesRepository {
   final Ditto _ditto;
   LocalUser _localUser;
@@ -21,14 +26,26 @@ class MessagesRepository {
   SyncSubscription? _messagesSubscription;
   StoreObserver? _usersObserver;
   StoreObserver? _messagesObserver;
+  PresenceObserver? _presenceObserver;
+
+  final StreamController<PresenceGraph> _presenceController =
+      StreamController<PresenceGraph>.broadcast();
+  PresenceGraph? _latestPresenceGraph;
 
   MessagesRepository(this._ditto, {required LocalUser localUser})
       : _localUser = localUser;
 
   LocalUser get localUser => _localUser;
 
-  /// Registers mesh-wide sync subscriptions and user-scoped local observers.
+  PresenceGraph? get latestPresenceGraph => _latestPresenceGraph;
+
+  Stream<PresenceGraph> get presenceChanges => _presenceController.stream;
+
+  /// Registers mesh-wide sync subscriptions, local store observers, and
+  /// presence metadata/observation.
   void start() {
+    _publishPresenceMetadata();
+
     _usersSubscription = _ditto.sync.registerSubscription(
       "SELECT * FROM users",
     );
@@ -41,22 +58,37 @@ class MessagesRepository {
     );
     _messagesObserver = _ditto.store.registerObserver(
       "SELECT * FROM messages WHERE NOT deleted "
-      "AND (recipientId = :userId OR senderId = :userId OR recipientId IS NULL) "
+      "AND (recipientId = :userId OR senderId = :userId) "
       "ORDER BY timestamp DESC",
       arguments: {"userId": _localUser.id},
+    );
+
+    _presenceObserver = _ditto.presence.observe((graph) {
+      _latestPresenceGraph = graph;
+      if (!_presenceController.isClosed) {
+        _presenceController.add(graph);
+      }
+    });
+  }
+
+  void _publishPresenceMetadata() {
+    _ditto.presence.peerMetadata = MeshPeerResolver.buildLocalPeerMetadata(
+      _localUser.user,
     );
   }
 
   /// Stream of active users discovered in the mesh.
   Stream<QueryResult>? get userChanges => _usersObserver?.changes;
 
-  /// Stream of messages addressed to, sent by, or broadcast to [localUser].
+  /// Stream of unicast messages addressed to or sent by [localUser].
   Stream<QueryResult>? get messageChanges => _messagesObserver?.changes;
 
-  /// Updates the cached [LocalUser] (for example after changing display name)
-  /// and publishes the updated public [User] profile to Ditto.
+  /// Updates the cached [LocalUser] (for example after changing display name),
+  /// refreshes `ditto.presence.peerMetadata`, and publishes the updated public
+  /// [User] profile to Ditto.
   Future<void> updateLocalUser(LocalUser updated) async {
     _localUser = updated;
+    _publishPresenceMetadata();
     await upsertUser(updated.user);
   }
 
@@ -69,18 +101,25 @@ class MessagesRepository {
     );
   }
 
-  /// Inserts an unencrypted [Message] (decryptable/readable by all) for basic
-  /// testing and nearby mesh unicast delivery.
+  /// Inserts a single unencrypted unicast [Message] addressed to [recipientId],
+  /// readable/decryptable by any mesh participant.
   Future<Message> sendUnencryptedMessage({
-    String? recipientId,
+    required String recipientId,
     required Object drawing,
+    String? batchId,
+    DateTime? timestamp,
   }) async {
+    final trimmedName = _localUser.user.name.trim();
     final message = Message(
       id: generateId(),
       senderId: _localUser.id,
       recipientId: recipientId,
       drawing: drawing,
       encrypted: false,
+      timestamp: timestamp,
+      senderName: trimmedName.isEmpty ? null : trimmedName,
+      senderPublicKey: _localUser.user.publicKey,
+      batchId: batchId,
     );
     await _ditto.store.execute(
       "INSERT INTO messages DOCUMENTS (:message)",
@@ -89,8 +128,39 @@ class MessagesRepository {
     return message;
   }
 
+  /// Fans out one unencrypted unicast [Message] per peer in [peers], sharing a
+  /// common [batchId] so the sender's Inbox collapses the outgoing fan-out into
+  /// a single sent item.
+  Future<List<Message>> sendNearbyUnicasts({
+    required Iterable<DiscoveredMeshPeer> peers,
+    required Object drawing,
+  }) async {
+    final uniqueTargets = <String>{};
+    for (final peer in peers) {
+      if (peer.userId.isNotEmpty && peer.userId != _localUser.id) {
+        uniqueTargets.add(peer.userId);
+      }
+    }
+    if (uniqueTargets.isEmpty) return const [];
+
+    final sharedBatchId = uniqueTargets.length > 1 ? generateId() : null;
+    final now = DateTime.now().toUtc();
+    final sent = <Message>[];
+
+    for (final targetUserId in uniqueTargets) {
+      final msg = await sendUnencryptedMessage(
+        recipientId: targetUserId,
+        drawing: drawing,
+        batchId: sharedBatchId,
+        timestamp: now,
+      );
+      sent.add(msg);
+    }
+    return sent;
+  }
+
   /// Encrypts [drawing] for [recipient] and inserts the resulting [Message]
-  /// into Ditto for mesh delivery.
+  /// into Ditto for multi-hop mesh delivery.
   Future<Message> sendEncryptedMessage({
     required User recipient,
     required Object drawing,
@@ -116,8 +186,17 @@ class MessagesRepository {
     );
   }
 
-  /// Soft-deletes a message.
-  Future<void> deleteMessage(String id) async {
+  /// Soft-deletes a message (and any sibling copies if [batchId] is provided
+  /// for an outgoing nearby-unicast batch).
+  Future<void> deleteMessage(String id, {String? batchId}) async {
+    if (batchId != null && batchId.isNotEmpty) {
+      await _ditto.store.execute(
+        "UPDATE messages SET deleted = true "
+        "WHERE senderId = :userId AND batchId = :batchId",
+        arguments: {"userId": _localUser.id, "batchId": batchId},
+      );
+      return;
+    }
     await _ditto.store.execute(
       "UPDATE messages SET deleted = true WHERE _id = :id",
       arguments: {"id": id},
@@ -126,13 +205,16 @@ class MessagesRepository {
 
   /// Cancels all subscriptions and observers on teardown.
   void dispose() {
+    _presenceObserver?.stop();
     _usersObserver?.cancel();
     _messagesObserver?.cancel();
     _usersSubscription?.cancel();
     _messagesSubscription?.cancel();
+    _presenceObserver = null;
     _usersObserver = null;
     _messagesObserver = null;
     _usersSubscription = null;
     _messagesSubscription = null;
+    _presenceController.close();
   }
 }

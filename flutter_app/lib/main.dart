@@ -1,7 +1,9 @@
+import 'package:ditto_live/ditto_live.dart' show ConnectionType;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
+import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'messenger_session.dart';
 import 'widgets/drawing_canvas.dart';
@@ -189,6 +191,7 @@ class MeshMessengerShell extends StatefulWidget {
 class _MeshMessengerShellState extends State<MeshMessengerShell> {
   final DrawingCanvasController _canvasController = DrawingCanvasController();
   final Set<String> _dismissedIds = {};
+  final Set<String> _dismissedBatchIds = {};
   late final TextEditingController _nameController;
 
   int _selectedTab = 0;
@@ -210,9 +213,24 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     super.dispose();
   }
 
+  bool _isDismissed(Message m) =>
+      (m.id != null && _dismissedIds.contains(m.id)) ||
+      (m.batchId != null && _dismissedBatchIds.contains(m.batchId));
+
   int _unreadCount(List<Message> messages, String myId) => messages
-      .where((m) => !m.seen && m.senderId != myId)
+      .where((m) => !_isDismissed(m) && !m.seen && m.senderId != myId)
       .length;
+
+  void _showSnack(String text, {Duration duration = const Duration(seconds: 2)}) {
+    ScaffoldMessenger.of(context)
+      ..removeCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          duration: duration,
+        ),
+      );
+  }
 
   Future<void> _sendCurrentSketch() async {
     if (!_canvasController.hasStrokes || _isSending) return;
@@ -221,20 +239,31 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
 
     setState(() => _isSending = true);
     try {
-      await widget.session.sendSketch(payload);
-      _canvasController.clear();
+      final result = await widget.session.sendSketch(payload);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Sketch sent'),
-          duration: Duration(seconds: 2),
-        ),
+      if (!result.deliveredToAny) {
+        final maxHops = widget.session.meshConfig.maxHops;
+        final devHint = widget.session.meshConfig.devAllowCloudPeers &&
+                !widget.session.includeCloudPeersForDev
+            ? ' Bring a peer closer or enable Cloud Peers (Dev) in Mesh.'
+            : ' Bring another device within $maxHops hops and check Sync Active.';
+        _showSnack(
+          'No nearby mesh peers in range.$devHint',
+          duration: const Duration(seconds: 3),
+        );
+        return;
+      }
+
+      _canvasController.clear();
+      final n = result.recipientCount;
+      _showSnack(
+        n == 1
+            ? 'Unicast sketch sent to 1 nearby peer'
+            : 'Unicast sketch sent to $n nearby peers',
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not send sketch: $e')),
-      );
+      _showSnack('Could not send sketch: $e');
     } finally {
       if (mounted) {
         setState(() => _isSending = false);
@@ -249,7 +278,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     }
     if (!mounted) return;
 
-    final senderLabel = _resolveUserLabel(message.senderId);
+    final headerLabel = _describeMessageHeader(message);
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -273,9 +302,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              message.senderId == myId
-                                  ? 'Sent by you'
-                                  : 'From $senderLabel',
+                              headerLabel,
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -316,6 +343,24 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     );
   }
 
+  String _describeMessageHeader(Message message) {
+    final myId = widget.session.localUser.id;
+    if (message.senderId == myId) {
+      if (message.batchId != null) {
+        return 'Sent to nearby mesh';
+      }
+      if (message.recipientId != null) {
+        return 'Sent to ${_resolveUserLabel(message.recipientId!)}';
+      }
+      return 'Sent by you';
+    }
+    final inlineName = message.senderName?.trim();
+    if (inlineName != null && inlineName.isNotEmpty) {
+      return 'From $inlineName';
+    }
+    return 'From ${_resolveUserLabel(message.senderId)}';
+  }
+
   String _resolveUserLabel(String userId) {
     if (userId == widget.session.localUser.id) {
       final myName = widget.session.localUser.user.name.trim();
@@ -324,6 +369,11 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     final peer = widget.session.usersById[userId];
     if (peer != null && peer.name.trim().isNotEmpty) {
       return peer.name.trim();
+    }
+    for (final nearby in widget.session.nearbyPeers) {
+      if (nearby.userId == userId && nearby.name.trim().isNotEmpty) {
+        return nearby.name.trim();
+      }
     }
     return 'Peer ${_shortId(userId)}';
   }
@@ -390,9 +440,19 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                 ),
                 label: 'Inbox',
               ),
-              const NavigationDestination(
-                icon: Icon(Icons.hub_outlined),
-                selectedIcon: Icon(Icons.hub_rounded),
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: widget.session.nearbyPeers.isNotEmpty,
+                  backgroundColor: const Color(0xFF059669),
+                  label: Text('${widget.session.nearbyPeers.length}'),
+                  child: const Icon(Icons.hub_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: widget.session.nearbyPeers.isNotEmpty,
+                  backgroundColor: const Color(0xFF059669),
+                  label: Text('${widget.session.nearbyPeers.length}'),
+                  child: const Icon(Icons.hub_rounded),
+                ),
                 label: 'Mesh',
               ),
             ],
@@ -403,37 +463,65 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   }
 
   Widget _buildDrawTab() {
+    final nearbyCount = widget.session.nearbyPeers.length;
+    final maxHops = widget.session.meshConfig.maxHops;
+    final peerNoun = nearbyCount == 1 ? 'peer' : 'peers';
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            decoration: BoxDecoration(
-              color: Colors.white,
+          Material(
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
+              side: const BorderSide(color: Color(0xFFCBD5E1)),
             ),
-            child: const Row(
-              children: [
-                Icon(
-                  Icons.wifi_tethering_rounded,
-                  size: 18,
-                  color: Color(0xFF1D4ED8),
-                ),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'To: Nearby mesh (open to all)',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF0F172A),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.wifi_tethering_rounded,
+                    size: 18,
+                    color: nearbyCount > 0
+                        ? const Color(0xFF1D4ED8)
+                        : const Color(0xFF64748B),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'To: Nearby mesh ($nearbyCount $peerNoun ≤ $maxHops hops)',
+                      key: const Key('nearby_target_banner'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF0F172A),
+                      ),
                     ),
                   ),
-                ),
-              ],
+                  if (widget.session.includeCloudPeersForDev)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD97706).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        'Dev cloud',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFB45309),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 10),
@@ -486,7 +574,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   Widget _buildInboxTab() {
     final myId = widget.session.localUser.id;
     final filtered = widget.session.messages
-        .where((m) => m.id == null || !_dismissedIds.contains(m.id))
+        .where((m) => !_isDismissed(m))
         .where((m) {
       return switch (_inboxFilter) {
         _InboxFilter.all => true,
@@ -541,7 +629,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'Draw on the pad and tap Send sketch to test live delivery between devices.',
+                          'Draw on the pad and tap Send sketch to unicast to nearby mesh peers.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 13,
@@ -568,7 +656,8 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
     final myId = widget.session.localUser.id;
     final isOutgoing = message.senderId == myId;
     final isUnread = !isOutgoing && !message.seen;
-    final cardId = message.id ?? '${message.senderId}-${message.timestamp.microsecondsSinceEpoch}';
+    final cardId = message.id ??
+        '${message.senderId}-${message.timestamp.microsecondsSinceEpoch}';
 
     final card = Material(
       color: Colors.white,
@@ -613,9 +702,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      isOutgoing
-                          ? 'Sent by you'
-                          : 'From ${_resolveUserLabel(message.senderId)}',
+                      _describeMessageHeader(message),
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight:
@@ -624,6 +711,14 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                       ),
                     ),
                   ),
+                  Icon(
+                    message.encrypted
+                        ? Icons.lock_outline_rounded
+                        : Icons.wifi_tethering_rounded,
+                    size: 14,
+                    color: const Color(0xFF64748B),
+                  ),
+                  const SizedBox(width: 6),
                   Text(
                     _formatTimestamp(message.timestamp),
                     style: const TextStyle(
@@ -655,8 +750,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       secondaryBackground: _buildDeleteBackground(Alignment.centerRight),
       onDismissed: (_) async {
         final id = message.id!;
-        setState(() => _dismissedIds.add(id));
-        await widget.session.deleteMessage(id);
+        setState(() {
+          _dismissedIds.add(id);
+          if (message.senderId == myId && message.batchId != null) {
+            _dismissedBatchIds.add(message.batchId!);
+          }
+        });
+        await widget.session.deleteMessage(message);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -683,13 +783,68 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
 
   Widget _buildMeshTab() {
     final user = widget.session.localUser.user;
-    final peerCount = widget.session.usersById.keys
-        .where((id) => id != user.id)
-        .length;
+    final nearbyPeers = widget.session.nearbyPeers;
+    final meshConfig = widget.session.meshConfig;
 
     return ListView(
+      key: const Key('mesh_scroll_view'),
       padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
       children: [
+        Material(
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: const BorderSide(color: Color(0xFFCBD5E1)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Nearby mesh peers (≤ ${meshConfig.maxHops} hops)',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '${nearbyPeers.length} active',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: nearbyPeers.isNotEmpty
+                            ? const Color(0xFF059669)
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                if (nearbyPeers.isEmpty)
+                  const Text(
+                    'No peers discovered in mesh range yet. Open the app on a second device with Bluetooth or Wi-Fi enabled.',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF64748B),
+                    ),
+                  )
+                else
+                  for (var i = 0; i < nearbyPeers.length; i++) ...[
+                    if (i > 0) const Divider(height: 16),
+                    _NearbyPeerRow(peer: nearbyPeers[i]),
+                  ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         Material(
           color: Colors.white,
           shape: RoundedRectangleBorder(
@@ -718,9 +873,11 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                         key: const Key('display_name_field'),
                         controller: _nameController,
                         textInputAction: TextInputAction.done,
+                        maxLength: MeshPeerResolver.maxDisplayNameChars,
                         decoration: InputDecoration(
                           labelText: 'Display name',
                           hintText: 'e.g. Amber Pixel',
+                          counterText: '',
                           isDense: true,
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10),
@@ -805,7 +962,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                     const SizedBox(width: 6),
                     Text(
                       user.publicKey != null
-                          ? 'X25519 key pair active'
+                          ? 'X25519 key pair advertised in Presence'
                           : 'Missing public key',
                       style: const TextStyle(
                         fontSize: 12,
@@ -851,6 +1008,29 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                 value: widget.session.isSyncActive,
                 onChanged: widget.session.setSyncActive,
               ),
+              if (meshConfig.devAllowCloudPeers) ...[
+                const Divider(height: 1),
+                SwitchListTile(
+                  key: const Key('dev_cloud_peers_switch'),
+                  title: const Text(
+                    'Include Cloud Peers (Dev Only)',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Fallback for emulators without BLE or LAN P2P',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                  value: widget.session.includeCloudPeersForDev,
+                  onChanged: widget.session.setIncludeCloudPeersForDev,
+                ),
+              ],
               const Divider(height: 1),
               Padding(
                 padding: const EdgeInsets.all(14),
@@ -858,7 +1038,7 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Known peer profiles: $peerCount',
+                      'Max nearby unicast hops: ${meshConfig.maxHops}',
                       style: const TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
@@ -877,6 +1057,82 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
                 ),
               ),
             ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _NearbyPeerRow extends StatelessWidget {
+  final DiscoveredMeshPeer peer;
+
+  const _NearbyPeerRow({required this.peer});
+
+  static String _transportLabel(ConnectionType type) => switch (type) {
+        ConnectionType.bluetooth => 'BLE',
+        ConnectionType.p2pWifi => 'P2P Wi-Fi',
+        ConnectionType.accessPoint => 'LAN',
+        ConnectionType.webSocket => 'WebSocket',
+        ConnectionType.multicast => 'Multicast',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final transports = peer.connectionTypes.map(_transportLabel).join(', ');
+    final subtitleParts = <String>[
+      if (peer.deviceName.trim().isNotEmpty) peer.deviceName.trim(),
+      if (transports.isNotEmpty) transports,
+    ];
+
+    return Row(
+      children: [
+        const Icon(
+          Icons.smartphone_rounded,
+          size: 18,
+          color: Color(0xFF1D4ED8),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                peer.displayLabel,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              if (subtitleParts.isNotEmpty)
+                Text(
+                  subtitleParts.join(' · '),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: peer.isCloudFallback
+                ? const Color(0xFFD97706).withValues(alpha: 0.14)
+                : const Color(0xFF1D4ED8).withValues(alpha: 0.10),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            peer.hopBadgeLabel,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: peer.isCloudFallback
+                  ? const Color(0xFFB45309)
+                  : const Color(0xFF1D4ED8),
+            ),
           ),
         ),
       ],
