@@ -86,7 +86,7 @@ class _PixelatedRoundedPanelPainter extends CustomPainter {
     if (size.isEmpty || cellSize <= 0) return;
     final hx = size.width / 2;
     final hy = size.height / 2;
-    final r = radius.clamp(0.0, math.min(hx, hy));
+    final r = radius.clamp(0.0, math.min(hx, hy)).toDouble();
     final innerHx = math.max(0.0, hx - borderWidth);
     final innerHy = math.max(0.0, hy - borderWidth);
     final innerR = math.max(0.0, r - borderWidth);
@@ -111,7 +111,7 @@ class _PixelatedRoundedPanelPainter extends CustomPainter {
         final px = cx - hx;
         if (_sdRoundedBox(px, py, hx, hy, r) > 0) continue;
         final left = col * cellSize;
-        final cellW = math.min(cellSize, size.width - left);
+        final cellW = math.min<double>(cellSize, size.width - left);
         final rect = Rect.fromLTWH(left, top, cellW, cellH);
         final insideFill =
             _sdRoundedBox(px, py, innerHx, innerHy, innerR) <= 0;

@@ -873,6 +873,7 @@ class DecryptedDrawingView extends StatelessWidget {
   final bool compactError;
 
   const DecryptedDrawingView({
+    super.key,
     required this.session,
     required this.message,
     this.compactError = false,

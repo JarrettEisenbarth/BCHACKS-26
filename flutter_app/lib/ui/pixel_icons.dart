@@ -59,10 +59,11 @@ class _PixelGlyphPainter extends CustomPainter {
       ..color = color
       ..isAntiAlias = false;
     for (final r in rects) {
-      canvas.drawRect(
-        Rect.fromLTRB(r.left * sx, r.top * sy, r.right * sx, r.bottom * sy),
-        paint,
-      );
+      final left = r.left * sx;
+      final top = r.top * sy;
+      final w = (r.width * sx).clamp(1.0, size.width);
+      final h = (r.height * sy).clamp(1.0, size.height);
+      canvas.drawRect(Rect.fromLTWH(left, top, w, h), paint);
     }
   }
 

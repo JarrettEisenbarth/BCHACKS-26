@@ -1,8 +1,8 @@
 import 'package:flutter/widgets.dart';
 
-import 'pixel_icons.dart';
-import 'pixel_theme.dart';
-import 'retro_bevel.dart';
+import '../pixel_icons.dart';
+import '../pixel_theme.dart';
+import '../retro_bevel.dart';
 
 /// Top-level screens in the Pictochat UI.
 enum PictoScreen { home, draw, inbox, settings }

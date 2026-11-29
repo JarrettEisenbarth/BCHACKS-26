@@ -4,18 +4,17 @@ import 'package:flutter/material.dart';
 
 import '../messenger_scope.dart';
 import '../messenger_session.dart';
-import '../widgets/address_book_tab.dart';
-import '../widgets/drawing_canvas.dart';
-import '../widgets/inbox_tab.dart';
-import '../widgets/mesh_tab.dart';
+import 'pictochat/bottom_menu.dart';
+import 'pictochat/draw_screen.dart';
+import 'pictochat/home_screen.dart';
+import 'pictochat/inbox_screen.dart';
+import 'pictochat/settings_screen.dart';
 import 'pixel_box.dart';
-import 'pixel_burger.dart';
-import 'pixel_demo.dart' show PixelPaletteButton, PixelPaletteContent;
 import 'pixel_motion.dart';
 import 'pixel_slide.dart';
 import 'pixel_theme.dart';
 
-/// Pixel UI Mesh Sketch app wired to [MessengerScope].
+/// Pictochat-styled Mesh Sketch app wired to [MessengerScope].
 ///
 /// Run with: `flutter run`
 class PixelApp extends StatelessWidget {
@@ -32,8 +31,8 @@ class PixelApp extends StatelessWidget {
   }
 }
 
-/// Pixel stage combining `pixel_demo` chrome & stepped slide panels with live
-/// sketch sending, 1-on-1 E2EE/nearby chat, Inbox, Contacts, and Settings.
+/// Top-level Pictochat shell: Home (DS shell), Draw, Inbox, and Settings with
+/// stepped transitions, recipient sheet, and toast notices.
 class PixelAppScreen extends StatefulWidget {
   const PixelAppScreen({super.key});
 
@@ -41,8 +40,10 @@ class PixelAppScreen extends StatefulWidget {
   State<PixelAppScreen> createState() => _PixelAppScreenState();
 }
 
-class _PixelAppScreenState extends State<PixelAppScreen> {
-  String? _openPanel; // 'menu' | 'palette' | 'chat' | 'recipient'
+class _PixelAppScreenState extends State<PixelAppScreen>
+    with SingleTickerProviderStateMixin {
+  PictoScreen _screen = PictoScreen.home;
+  bool _recipientOpen = false;
   bool _toastOpen = false;
   int _steps = PixelMotion.steps;
   int _durationMs = PixelMotion.duration.inMilliseconds;
@@ -50,6 +51,12 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
   Timer? _toastTimer;
   StreamSubscription<({String text, Duration duration})>? _noticeSub;
   MessengerController? _boundCtrl;
+
+  late final AnimationController _transitionCtrl = AnimationController(
+    vsync: this,
+    value: 1,
+  );
+  PixelEdge _transitionEdge = PixelEdge.right;
 
   Duration get _duration => Duration(milliseconds: _durationMs);
 
@@ -66,13 +73,29 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
 
   @override
   void dispose() {
+    _transitionCtrl.dispose();
     _toastTimer?.cancel();
     _noticeSub?.cancel();
     super.dispose();
   }
 
-  void _togglePanel(String? panel) {
-    setState(() => _openPanel = _openPanel == panel ? null : panel);
+  void _go(PictoScreen next) {
+    if (_screen == next) {
+      if (_recipientOpen) setState(() => _recipientOpen = false);
+      return;
+    }
+    final forward = next.index >= _screen.index;
+    setState(() {
+      _recipientOpen = false;
+      _transitionEdge = forward ? PixelEdge.right : PixelEdge.left;
+      _screen = next;
+    });
+    _transitionCtrl.duration = _duration;
+    _transitionCtrl.forward(from: 0);
+  }
+
+  void _toggleRecipientSheet() {
+    setState(() => _recipientOpen = !_recipientOpen);
   }
 
   void _showToast(String text) {
@@ -89,413 +112,121 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
     });
   }
 
-  void _pushPage(
-    String title,
-    PixelEdge from,
-    Widget Function(BuildContext) body,
-  ) {
-    setState(() => _openPanel = null);
-    Navigator.of(context).push(
-      PixelSlideRoute<void>(
-        from: from,
-        steps: _steps,
-        duration: _duration,
-        builder: (ctx) => Scaffold(
-          backgroundColor: PixelPalette.paper,
-          body: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.all(PixelScale.of(ctx)(4)),
-                  child: Row(
-                    children: [
-                      PixelButton(
-                        key: const Key('pixel_page_back'),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        child: const Text('< BACK'),
-                      ),
-                      SizedBox(width: PixelScale.of(ctx)(4)),
-                      Expanded(child: Text(title, style: PixelText.title)),
-                    ],
-                  ),
-                ),
-                Expanded(child: body(ctx)),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final ctrl = MessengerScope.of(context);
-    final session = ctrl.session;
     final px = PixelScale.of(context);
     final size = MediaQuery.sizeOf(context);
     final landscape = size.width > size.height;
-    final gap = SizedBox.square(dimension: px(3));
-
     final unread = ctrl.unreadCount;
-    final recipient = ctrl.selectedRecipient;
-    final hasUnicast = session.activeUnicast != null;
-    final peers = session.nearbyPeers.length;
 
-    final burger = PixelBurgerButton(
-      key: const Key('pixel_burger'),
-      open: _openPanel == 'menu',
-      duration: _duration,
-      onPressed: () => _togglePanel('menu'),
-    );
-    final recipientBtn = PixelButton(
-      key: const Key('pixel_recipient_button'),
-      onPressed: () => _togglePanel('recipient'),
-      child: Text(
-        recipient != null
-            ? 'TO: ${recipient.displayName}'
-            : '${hasUnicast ? 'BROADCAST' : 'MESH'} · $peers',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-    );
-    final syncPill = PixelBox(
-      shadow: 0,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-      child: Text(
-        session.isSyncActive ? 'SYNC:$peers' : 'PAUSED',
-        style: PixelText.caption.copyWith(
-          color: session.isSyncActive
-              ? PixelPalette.success
-              : PixelPalette.warning,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
+    final bottomMenu = PictoBottomMenu(
+      current: _screen,
+      unreadCount: unread,
+      direction: landscape ? Axis.vertical : Axis.horizontal,
+      onSelect: _go,
     );
 
-    List<Widget> triggers() {
-      final canSend = ctrl.canvas.hasContent && !ctrl.isSending;
-      return [
-        if (landscape) recipientBtn,
-        PixelPaletteButton(
-          controller: ctrl.canvas,
-          onPressed: () => _togglePanel('palette'),
-        ),
-        PixelButton(
-          key: const Key('pixel_undo'),
-          onPressed: ctrl.canvas.canUndo ? ctrl.canvas.undo : null,
-          child: const Text('UNDO'),
-        ),
-        PixelButton(
-          key: const Key('pixel_clear'),
-          onPressed: ctrl.canvas.hasContent || ctrl.canvas.canUndo
-              ? ctrl.canvas.clear
-              : null,
-          child: const Text('CLEAR'),
-        ),
-        PixelButton(
-          key: const Key('pixel_open_chat'),
-          color: unread > 0 ? PixelPalette.accent : PixelPalette.panel,
-          onPressed: () {
-            if (_openPanel != 'chat' &&
-                ctrl.activeChatPeerId == null &&
-                recipient != null) {
-              ctrl.setActiveChat(recipient.userId);
-            }
-            _togglePanel('chat');
-          },
-          child: Text(
-            unread > 0 ? 'CHAT ($unread)' : 'CHAT',
-            style: PixelText.label.copyWith(
-              color: unread > 0 ? PixelPalette.paper : PixelPalette.ink,
-            ),
-          ),
-        ),
-        PixelButton(
-          key: const Key('pixel_send'),
-          color: recipient != null ? PixelPalette.success : PixelPalette.accent,
-          onPressed: canSend ? ctrl.sendSketch : null,
-          child: Text(
-            ctrl.isSending
-                ? '...'
-                : (recipient == null && hasUnicast ? 'REPLACE' : 'SEND'),
-            style: PixelText.label.copyWith(
-              color: canSend ? PixelPalette.paper : PixelPalette.muted,
-            ),
-          ),
-        ),
-      ];
-    }
+    final transitionProgress = CurvedAnimation(
+      parent: _transitionCtrl,
+      curve: SteppedCurve(_steps),
+    );
 
     return ColoredBox(
-      color: PixelPalette.surface,
+      color: PictoPalette.background,
       child: SafeArea(
-        child: Flex(
-          direction: landscape ? Axis.horizontal : Axis.vertical,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        child: Stack(
           children: [
-            Padding(
-              padding: EdgeInsets.all(px(3)),
-              child: landscape
-                  ? Column(children: [burger, gap, syncPill])
-                  : Row(
-                      children: [
-                        burger,
-                        gap,
-                        Expanded(child: recipientBtn),
-                        gap,
-                        syncPill,
-                      ],
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: transitionProgress,
+                builder: (context, child) => PixelSlide(
+                  progress: transitionProgress.value,
+                  edge: _transitionEdge,
+                  unit: px.unit,
+                  child: child,
+                ),
+                child: IndexedStack(
+                  index: _screen.index,
+                  children: [
+                    PictoHomeScreen(onNavigate: _go),
+                    PictoDrawScreen(
+                      onTapRecipient: _toggleRecipientSheet,
+                      bottomMenu: bottomMenu,
                     ),
-            ),
-            Expanded(
-              child: Stack(
-                children: [
-                  Positioned.fill(
-                    child: DrawingCanvas(
-                      controller: ctrl.canvas,
-                      adaptiveOrientation: true,
-                      showToolbar: false,
-                      fullBleed: true,
-                      showDrawHereGuide: true,
+                    PictoInboxScreen(
+                      isActive: _screen == PictoScreen.inbox,
+                      steps: _steps,
+                      duration: _duration,
+                      onReplyToDraw: () => _go(PictoScreen.draw),
+                      bottomMenu: bottomMenu,
                     ),
-                  ),
-                  PixelSlidePanel(
-                    key: const Key('pixel_menu_panel'),
-                    open: _openPanel == 'menu',
-                    edge: PixelEdge.left,
-                    extent: landscape ? size.width * 0.42 : size.width * 0.74,
-                    steps: _steps,
-                    duration: _duration,
-                    onDismiss: () => _togglePanel(null),
-                    child: PixelBox(
-                      cornerSteps: 0,
-                      shadow: 3,
-                      padding: const EdgeInsets.all(6),
-                      child: SingleChildScrollView(
-                        child: _buildMenu(ctrl, px, unread),
+                    PictoSettingsScreen(
+                      steps: _steps,
+                      durationMs: _durationMs,
+                      onDecSteps: () =>
+                          setState(() => _steps = (_steps - 1).clamp(1, 60)),
+                      onIncSteps: () =>
+                          setState(() => _steps = (_steps + 1).clamp(1, 60)),
+                      onDecDuration: () => setState(
+                        () => _durationMs = (_durationMs - 40).clamp(0, 1000),
                       ),
-                    ),
-                  ),
-                  PixelSlidePanel(
-                    key: const Key('pixel_palette_panel'),
-                    open: _openPanel == 'palette',
-                    edge: landscape ? PixelEdge.right : PixelEdge.bottom,
-                    extent: landscape ? size.width * 0.42 : null,
-                    steps: _steps,
-                    duration: _duration,
-                    onDismiss: () => _togglePanel(null),
-                    child: PixelBox(
-                      cornerSteps: landscape ? 0 : 2,
-                      shadow: 0,
-                      padding: const EdgeInsets.all(8),
-                      child: SingleChildScrollView(
-                        child: PixelPaletteContent(controller: ctrl.canvas),
+                      onIncDuration: () => setState(
+                        () => _durationMs = (_durationMs + 40).clamp(0, 1000),
                       ),
+                      onComposeToDraw: () => _go(PictoScreen.draw),
+                      bottomMenu: bottomMenu,
                     ),
-                  ),
-                  PixelSlidePanel(
-                    key: const Key('pixel_recipient_panel'),
-                    open: _openPanel == 'recipient',
-                    edge: PixelEdge.top,
-                    steps: _steps,
-                    duration: _duration,
-                    onDismiss: () => _togglePanel(null),
-                    child: PixelBox(
-                      cornerSteps: 0,
-                      padding: const EdgeInsets.all(6),
-                      child: _buildRecipientSheet(ctrl, px),
-                    ),
-                  ),
-                  PixelSlidePanel(
-                    key: const Key('pixel_chat_panel'),
-                    open: _openPanel == 'chat',
-                    edge: PixelEdge.right,
-                    extent: landscape ? size.width * 0.52 : size.width * 0.88,
-                    steps: _steps,
-                    duration: _duration,
-                    onDismiss: () => _togglePanel(null),
-                    child: SizedBox(
-                      height: size.height,
-                      child: PixelBox(
-                        cornerSteps: 0,
-                        padding: const EdgeInsets.all(4),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Row(
-                              children: [
-                                PixelButton(
-                                  key: const Key('pixel_chat_close'),
-                                  onPressed: () => _togglePanel(null),
-                                  child: const Text('>'),
-                                ),
-                                SizedBox(width: px(4)),
-                                const Text('CHATS', style: PixelText.title),
-                              ],
-                            ),
-                            SizedBox(height: px(2)),
-                            Expanded(
-                              child: Material(
-                                color: Colors.transparent,
-                                child: InboxTab(
-                                  isActiveTab: _openPanel == 'chat',
-                                  onReply: (_) => _togglePanel(null),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  PixelSlidePanel(
-                    key: const Key('pixel_toast_panel'),
-                    open: _toastOpen,
-                    edge: PixelEdge.top,
-                    scrim: false,
-                    steps: _steps,
-                    duration: _duration,
-                    child: Padding(
-                      padding: EdgeInsets.all(px(3)),
-                      child: PixelBox(
-                        color: PixelPalette.ink,
-                        borderColor: PixelPalette.ink,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 4,
-                        ),
-                        child: Text(
-                          _toastText,
-                          key: const Key('pixel_toast_text'),
-                          style: const TextStyle(
-                            fontFamily: PixelText.family,
-                            color: PixelPalette.paper,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-            ListenableBuilder(
-              listenable: ctrl.canvas,
-              builder: (_, __) => Padding(
-                padding: EdgeInsets.all(px(3)),
-                child: landscape
-                    ? SingleChildScrollView(
-                        child: IntrinsicWidth(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (final t in triggers()) ...[t, gap],
-                            ],
-                          ),
-                        ),
-                      )
-                    : Wrap(
-                        spacing: px(2),
-                        runSpacing: px(2),
-                        alignment: WrapAlignment.center,
-                        children: triggers(),
+            PixelSlidePanel(
+              key: const Key('pixel_recipient_panel'),
+              open: _recipientOpen,
+              edge: PixelEdge.top,
+              steps: _steps,
+              duration: _duration,
+              onDismiss: () => setState(() => _recipientOpen = false),
+              child: PixelBox(
+                cornerSteps: 0,
+                padding: const EdgeInsets.all(6),
+                child: _buildRecipientSheet(ctrl, px),
+              ),
+            ),
+            IgnorePointer(
+              child: PixelSlidePanel(
+                key: const Key('pixel_toast_panel'),
+                open: _toastOpen,
+                edge: PixelEdge.top,
+                scrim: false,
+                steps: _steps,
+                duration: _duration,
+                child: Padding(
+                  padding: EdgeInsets.all(px(3)),
+                  child: PixelBox(
+                    color: PixelPalette.ink,
+                    borderColor: PixelPalette.ink,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 4,
+                    ),
+                    child: Text(
+                      _toastText,
+                      key: const Key('pixel_toast_text'),
+                      style: const TextStyle(
+                        fontFamily: PixelText.family,
+                        color: PixelPalette.paper,
+                        fontSize: 13,
                       ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildMenu(MessengerController ctrl, PixelScale px, int unread) {
-    final session = ctrl.session;
-    final name = session.localUser.user.name.trim();
-    Widget stepRow(
-            String label, String val, VoidCallback dec, VoidCallback inc) =>
-        Row(
-          children: [
-            Expanded(child: Text(label, style: PixelText.label)),
-            PixelButton(onPressed: dec, child: const Text('-')),
-            SizedBox(
-              width: px(32),
-              child: Text(val, textAlign: TextAlign.center),
-            ),
-            PixelButton(onPressed: inc, child: const Text('+')),
-          ],
-        );
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text('MESH SKETCH', style: PixelText.title),
-        Text(
-          '${name.isEmpty ? 'Anonymous' : name} · ${session.nearbyPeers.length} nearby',
-          style: PixelText.caption,
-        ),
-        SizedBox(height: px(4)),
-        PixelButton(
-          key: const Key('pixel_menu_inbox'),
-          onPressed: () => _pushPage(
-            'INBOX',
-            PixelEdge.right,
-            (ctx) => InboxTab(onReply: (_) => Navigator.of(ctx).pop()),
-          ),
-          child: Text(unread > 0 ? 'INBOX ($unread)' : 'INBOX'),
-        ),
-        SizedBox(height: px(3)),
-        PixelButton(
-          key: const Key('pixel_menu_contacts'),
-          onPressed: () => _pushPage(
-            'CONTACTS',
-            PixelEdge.right,
-            (ctx) => ListView(
-              padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(8)),
-              children: [
-                AddressBookCard(onCompose: (_) => Navigator.of(ctx).pop()),
-                SizedBox(height: px(4)),
-                const NearbyPeersCard(),
-              ],
-            ),
-          ),
-          child: Text('CONTACTS (${session.contacts.length})'),
-        ),
-        SizedBox(height: px(3)),
-        PixelButton(
-          key: const Key('pixel_menu_settings'),
-          onPressed: () => _pushPage(
-            'SETTINGS',
-            PixelEdge.bottom,
-            (_) => ListView(
-              padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(8)),
-              children: [
-                const ThisDeviceCard(),
-                SizedBox(height: px(4)),
-                const SyncSettingsCard(),
-              ],
-            ),
-          ),
-          child: const Text('SETTINGS'),
-        ),
-        SizedBox(height: px(5)),
-        const Text('MOTION TUNING', style: PixelText.caption),
-        SizedBox(height: px(2)),
-        stepRow(
-          'Steps',
-          '$_steps',
-          () => setState(() => _steps = (_steps - 1).clamp(1, 60)),
-          () => setState(() => _steps = (_steps + 1).clamp(1, 60)),
-        ),
-        SizedBox(height: px(2)),
-        stepRow(
-          'ms',
-          '$_durationMs',
-          () => setState(() => _durationMs = (_durationMs - 40).clamp(0, 1000)),
-          () => setState(() => _durationMs = (_durationMs + 40).clamp(0, 1000)),
-        ),
-      ],
     );
   }
 
@@ -513,7 +244,7 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
           color: selected == null ? PixelPalette.accent : PixelPalette.panel,
           onPressed: () {
             ctrl.selectRecipient(null);
-            _togglePanel(null);
+            setState(() => _recipientOpen = false);
           },
           child: Text(
             'BROADCAST (${session.nearbyPeers.length} NEARBY)',
@@ -531,7 +262,7 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                   key: const Key('pixel_edit_unicast'),
                   onPressed: () {
                     ctrl.loadActiveUnicastOntoCanvas();
-                    _togglePanel(null);
+                    setState(() => _recipientOpen = false);
                   },
                   child:
                       const Text('EDIT BROADCAST', textAlign: TextAlign.center),
@@ -562,7 +293,7 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                 : PixelPalette.panel,
             onPressed: () {
               ctrl.composeTo(c, announce: true);
-              _togglePanel(null);
+              setState(() => _recipientOpen = false);
             },
             child: Text(
               '${c.displayName} (${c.hasPublicKey ? 'E2EE' : 'NO KEY'})',
