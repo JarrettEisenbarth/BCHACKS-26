@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../address_book_store.dart';
+import '../drawing_model.dart';
 import '../message.dart';
 import '../messenger_session.dart';
 import 'draw_tab.dart';
@@ -86,9 +87,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   }
 
   Future<void> _sendCurrentSketch() async {
-    if (!_canvasController.hasStrokes || _isSending) return;
+    if (!_canvasController.hasContent || _isSending) return;
     final payload = _canvasController.toPayload();
     if (payload.isEmpty) return;
+    if (payload.encodedSize > kMaxEncodedBytes) {
+      _showSnack('Sketch too detailed to send over the mesh — simplify it');
+      return;
+    }
 
     final targetContact = _selectedRecipient;
     setState(() => _isSending = true);

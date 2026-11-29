@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import '../drawing_model.dart';
 import 'drawing_canvas.dart';
 
-/// Read-only renderer for a synced `Message.drawing` payload.
+/// Read-only renderer for a synced `Message.drawing` bitmap payload.
 ///
-/// Preserves the sender's canvas aspect ratio inside any thumbnail card or
-/// full-screen modal and degrades cleanly if [rawDrawing] is non-sketch data.
+/// Preserves the sender's aspect ratio inside any thumbnail card or
+/// full-screen modal and degrades cleanly if [rawDrawing] is not a bitmap.
 class DrawingPreview extends StatelessWidget {
   final Object? rawDrawing;
   final double borderRadius;
@@ -29,15 +29,13 @@ class DrawingPreview extends StatelessWidget {
       ),
       clipBehavior: Clip.antiAlias,
       child: payload == null
-          ? Center(
+          ? const Center(
               child: Padding(
-                padding: const EdgeInsets.all(12),
+                padding: EdgeInsets.all(12),
                 child: Text(
-                  rawDrawing?.toString() ?? 'Empty message',
+                  'Unsupported drawing',
                   textAlign: TextAlign.center,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+                  style: TextStyle(
                     color: Color(0xFF334155),
                     fontSize: 13,
                   ),
@@ -51,54 +49,24 @@ class DrawingPreview extends StatelessWidget {
                   constraints.maxHeight,
                   payload.aspectRatio,
                 );
-                final sheetRect = Rect.fromLTWH(
-                  fitted.left,
-                  fitted.top,
-                  fitted.width,
-                  fitted.height,
-                );
                 return CustomPaint(
-                  painter: _PreviewSheetPainter(
-                    strokes: payload.strokes,
-                    sheetRect: sheetRect,
-                  ),
                   size: Size(constraints.maxWidth, constraints.maxHeight),
+                  painter: BitmapPainter(
+                    pixels: payload.pixels,
+                    width: payload.width,
+                    height: payload.height,
+                    palette: payload.palette,
+                    paintPaper: true,
+                    targetRect: Rect.fromLTWH(
+                      fitted.left,
+                      fitted.top,
+                      fitted.width,
+                      fitted.height,
+                    ),
+                  ),
                 );
               },
             ),
     );
   }
-}
-
-class _PreviewSheetPainter extends CustomPainter {
-  final List<DrawingStroke> strokes;
-  final Rect sheetRect;
-
-  const _PreviewSheetPainter({
-    required this.strokes,
-    required this.sheetRect,
-  });
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (sheetRect.width <= 0 || sheetRect.height <= 0) return;
-
-    final paperPaint = Paint()
-      ..color = const Color(0xFFFAFBFD)
-      ..style = PaintingStyle.fill;
-    canvas.drawRect(sheetRect, paperPaint);
-
-    canvas.save();
-    canvas.clipRect(sheetRect);
-    SketchStrokePainter(
-      strokes: strokes,
-      showDotGrid: false,
-      targetRect: sheetRect,
-    ).paint(canvas, size);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(covariant _PreviewSheetPainter oldDelegate) =>
-      oldDelegate.strokes != strokes || oldDelegate.sheetRect != sheetRect;
 }

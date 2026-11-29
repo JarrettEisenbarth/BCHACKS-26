@@ -1,168 +1,247 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../drawing_model.dart';
 
-/// Shared ink palette tuned for high contrast on `#FAFBFD` sketch paper.
+/// Sketch paper color (bitmap palette index 0).
+const Color kPaperColor = Color(0xFFFAFBFD);
+
+/// Ink swatches, tuned for high contrast on [kPaperColor].
 const List<Color> kSketchInkPalette = [
-  Color(0xFF0F172A), // Charcoal ink
-  Color(0xFF1D4ED8), // Cobalt signal
+  Color(0xFF0F172A), // Charcoal
+  Color(0xFF1D4ED8), // Cobalt
   Color(0xFFE11D48), // Crimson
   Color(0xFF059669), // Emerald
   Color(0xFFD97706), // Amber
   Color(0xFF7C3AED), // Violet
+  Color(0xFF0EA5E9), // Sky
+  Color(0xFFDB2777), // Pink
+  Color(0xFF65A30D), // Lime
+  Color(0xFF78350F), // Brown
 ];
 
-/// Normalized brush widths (relative to canvas shortest side).
-const List<({String label, double normalizedWidth, double previewRadius})>
+/// Bitmap palette: `[paper, ...inks]`. Ink `i` is bitmap index `i + 1`.
+final List<int> kBitmapPalette = List.unmodifiable([
+  kPaperColor.toARGB32(),
+  for (final c in kSketchInkPalette) c.toARGB32(),
+]);
+
+/// Brush diameters in bitmap pixels.
+const List<({String label, double diameter, double previewRadius})>
     kBrushSizes = [
-  (label: 'Fine', normalizedWidth: 0.008, previewRadius: 3.0),
-  (label: 'Medium', normalizedWidth: 0.016, previewRadius: 5.5),
-  (label: 'Bold', normalizedWidth: 0.030, previewRadius: 8.5),
+  (label: 'Fine', diameter: 3.0, previewRadius: 3.0),
+  (label: 'Medium', diameter: 6.0, previewRadius: 5.5),
+  (label: 'Bold', diameter: 12.0, previewRadius: 8.5),
 ];
 
-/// Holds active drawing state for [DrawingCanvas].
+class _Stroke {
+  final int index;
+  final double diameter;
+  final List<Offset> points;
+
+  _Stroke(this.index, this.diameter, this.points);
+}
+
+/// Holds bitmap drawing state for [DrawingCanvas].
+///
+/// Strokes are kept locally so undo can replay them over [_base] (blank, or a
+/// loaded payload); only the flattened bitmap is ever sent.
 class DrawingCanvasController extends ChangeNotifier {
-  final List<DrawingStroke> _strokes = [];
-  List<DrawingPoint>? _activePoints;
-  Color _selectedColor = kSketchInkPalette.first;
-  double _selectedNormalizedWidth = kBrushSizes[1].normalizedWidth;
-  double _aspectRatio = 1.0;
+  Uint8List _base = Uint8List(kBitmapWidth * kBitmapHeight);
+  Uint8List _pixels = Uint8List(kBitmapWidth * kBitmapHeight);
+  final List<_Stroke> _strokes = [];
+  _Stroke? _active;
+  int _selectedIndex = 1;
+  double _selectedDiameter = kBrushSizes[1].diameter;
   int _revision = 0;
+  int _contentRevision = -1;
+  bool _hasContent = false;
 
-  List<DrawingStroke> get strokes => List.unmodifiable(_strokes);
-  Color get selectedColor => _selectedColor;
-  double get selectedNormalizedWidth => _selectedNormalizedWidth;
-  double get aspectRatio => _aspectRatio;
+  Uint8List get pixels => _pixels;
   int get revision => _revision;
-  bool get hasStrokes =>
-      _strokes.isNotEmpty || (_activePoints != null && _activePoints!.isNotEmpty);
+  int get strokeCount => _strokes.length;
+  bool get canUndo => _strokes.isNotEmpty || _active != null;
+  bool get isEraser => _selectedIndex == 0;
+  double get selectedDiameter => _selectedDiameter;
+  Color get selectedColor => Color(kBitmapPalette[_selectedIndex]);
 
-  List<DrawingStroke> get renderableStrokes {
-    final active = _activePoints;
-    if (active == null || active.isEmpty) {
-      return List.unmodifiable(_strokes);
+  /// Whether any non-paper pixel exists.
+  bool get hasContent {
+    if (_contentRevision != _revision) {
+      _hasContent = _pixels.any((p) => p != 0);
+      _contentRevision = _revision;
     }
-    return List.unmodifiable([
-      ..._strokes,
-      DrawingStroke(
-        colorValue: _selectedColor.toARGB32(),
-        strokeWidth: _selectedNormalizedWidth,
-        points: List.unmodifiable(active),
-      ),
-    ]);
-  }
-
-  void updateAspectRatio(double ratio) {
-    if (ratio <= 0 || ratio.isNaN || ratio.isInfinite) return;
-    _aspectRatio = ratio;
+    return _hasContent;
   }
 
   void selectColor(Color color) {
-    if (_selectedColor.toARGB32() == color.toARGB32()) return;
-    _selectedColor = color;
+    final i = kSketchInkPalette.indexWhere(
+      (c) => c.toARGB32() == color.toARGB32(),
+    );
+    if (i < 0 || _selectedIndex == i + 1) return;
+    _selectedIndex = i + 1;
     _bumpAndNotify();
   }
 
-  void selectNormalizedWidth(double width) {
-    if (_selectedNormalizedWidth == width) return;
-    _selectedNormalizedWidth = width;
+  void selectEraser() {
+    if (_selectedIndex == 0) return;
+    _selectedIndex = 0;
+    _bumpAndNotify();
+  }
+
+  void selectDiameter(double diameter) {
+    if (_selectedDiameter == diameter) return;
+    _selectedDiameter = diameter;
     _bumpAndNotify();
   }
 
   void startStroke(Offset localPosition, Size canvasSize) {
     if (canvasSize.width <= 0 || canvasSize.height <= 0) return;
-    updateAspectRatio(canvasSize.width / canvasSize.height);
-    _activePoints = [_normalize(localPosition, canvasSize)];
+    final p = _toBitmap(localPosition, canvasSize);
+    _active = _Stroke(_selectedIndex, _selectedDiameter, [p]);
+    _stamp(_pixels, p, p, _selectedDiameter, _selectedIndex);
     _bumpAndNotify();
   }
 
   void appendPoint(Offset localPosition, Size canvasSize) {
-    final active = _activePoints;
+    final active = _active;
     if (active == null || canvasSize.width <= 0 || canvasSize.height <= 0) {
       return;
     }
-    final next = _normalize(localPosition, canvasSize);
-    if (active.isNotEmpty) {
-      final prev = active.last;
-      final dx = next.x - prev.x;
-      final dy = next.y - prev.y;
-      // Skip sub-pixel jitter while keeping smooth curves.
-      if ((dx * dx + dy * dy) < 0.000004) return;
-    }
-    active.add(next);
+    final next = _toBitmap(localPosition, canvasSize);
+    final prev = active.points.last;
+    // Skip sub-pixel jitter.
+    if ((next - prev).distanceSquared < 0.25) return;
+    active.points.add(next);
+    _stamp(_pixels, prev, next, active.diameter, active.index);
     _bumpAndNotify();
   }
 
   void endStroke() {
-    final active = _activePoints;
-    _activePoints = null;
-    if (active != null && active.isNotEmpty) {
-      _strokes.add(
-        DrawingStroke(
-          colorValue: _selectedColor.toARGB32(),
-          strokeWidth: _selectedNormalizedWidth,
-          points: List.unmodifiable(active),
-        ),
-      );
+    final active = _active;
+    _active = null;
+    if (active != null) {
+      _strokes.add(active);
       _bumpAndNotify();
     }
   }
 
   void cancelActiveStroke() {
-    if (_activePoints == null) return;
-    _activePoints = null;
-    _bumpAndNotify();
+    if (_active == null) return;
+    _active = null;
+    _rebuild();
   }
 
   void undo() {
-    if (_activePoints != null) {
-      _activePoints = null;
-      _bumpAndNotify();
+    if (_active != null) {
+      cancelActiveStroke();
       return;
     }
     if (_strokes.isEmpty) return;
     _strokes.removeLast();
-    _bumpAndNotify();
+    _rebuild();
   }
 
   void clear() {
-    if (_strokes.isEmpty && _activePoints == null) return;
-    _activePoints = null;
+    _active = null;
     _strokes.clear();
-    _bumpAndNotify();
+    _base = Uint8List(kBitmapWidth * kBitmapHeight);
+    _rebuild();
   }
 
-  /// Replaces the canvas contents with [payload] so the user can edit their
-  /// active main unicast introduction.
+  /// Replaces the canvas with [payload] (e.g. to edit the active main
+  /// unicast). Colors are mapped to the nearest local palette entry; other
+  /// sizes are nearest-neighbor resampled. Undo cannot go past the load.
   void loadPayload(DrawingPayload payload) {
-    _activePoints = null;
-    _strokes
-      ..clear()
-      ..addAll(payload.strokes);
-    _aspectRatio = payload.aspectRatio;
-    _bumpAndNotify();
+    final remap = [
+      for (final argb in payload.palette) _nearestPaletteIndex(argb),
+    ];
+    final base = Uint8List(kBitmapWidth * kBitmapHeight);
+    for (var y = 0; y < kBitmapHeight; y++) {
+      final sy = y * payload.height ~/ kBitmapHeight;
+      for (var x = 0; x < kBitmapWidth; x++) {
+        final sx = x * payload.width ~/ kBitmapWidth;
+        base[y * kBitmapWidth + x] =
+            remap[payload.pixels[sy * payload.width + sx]];
+      }
+    }
+    _active = null;
+    _strokes.clear();
+    _base = base;
+    _rebuild();
   }
 
   DrawingPayload toPayload() => DrawingPayload(
-        aspectRatio: _aspectRatio,
-        strokes: List.unmodifiable(_strokes),
+        width: kBitmapWidth,
+        height: kBitmapHeight,
+        palette: kBitmapPalette,
+        pixels: Uint8List.fromList(_pixels),
       );
+
+  void _rebuild() {
+    final pixels = Uint8List.fromList(_base);
+    for (final s in _strokes) {
+      for (var i = 0; i < s.points.length; i++) {
+        final from = s.points[i == 0 ? 0 : i - 1];
+        _stamp(pixels, from, s.points[i], s.diameter, s.index);
+      }
+    }
+    _pixels = pixels;
+    _bumpAndNotify();
+  }
 
   void _bumpAndNotify() {
     _revision++;
     notifyListeners();
   }
 
-  static DrawingPoint _normalize(Offset offset, Size size) => DrawingPoint(
-        (offset.dx / size.width).clamp(0.0, 1.0),
-        (offset.dy / size.height).clamp(0.0, 1.0),
+  static void _stamp(
+    Uint8List pixels,
+    Offset from,
+    Offset to,
+    double diameter,
+    int index,
+  ) =>
+      stampSegment(
+        pixels,
+        kBitmapWidth,
+        kBitmapHeight,
+        x0: from.dx,
+        y0: from.dy,
+        x1: to.dx,
+        y1: to.dy,
+        diameter: diameter,
+        index: index,
       );
+
+  static Offset _toBitmap(Offset local, Size size) => Offset(
+        (local.dx / size.width * kBitmapWidth).clamp(0.0, kBitmapWidth - 0.001),
+        (local.dy / size.height * kBitmapHeight)
+            .clamp(0.0, kBitmapHeight - 0.001),
+      );
+
+  static int _nearestPaletteIndex(int argb) {
+    var best = 0;
+    var bestDist = 1 << 30;
+    for (var i = 0; i < kBitmapPalette.length; i++) {
+      final c = kBitmapPalette[i];
+      final dr = ((c >> 16) & 0xFF) - ((argb >> 16) & 0xFF);
+      final dg = ((c >> 8) & 0xFF) - ((argb >> 8) & 0xFF);
+      final db = (c & 0xFF) - (argb & 0xFF);
+      final d = dr * dr + dg * dg + db * db;
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    }
+    return best;
+  }
 }
 
-/// Mobile-first touch drawing pad with zero-slop single-pointer tracking,
-/// ink swatches, brush nibs, undo, and clear.
+/// Mobile-first touch drawing pad: fixed 9:16 bitmap with single-pointer
+/// tracking, ink swatches, eraser, brush sizes, undo, and clear.
 class DrawingCanvas extends StatefulWidget {
   final DrawingCanvasController controller;
 
@@ -188,75 +267,82 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFAFBFD),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFCBD5E1), width: 1.5),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final size = Size(
-                      constraints.maxWidth,
-                      constraints.maxHeight,
-                    );
-                    controller.updateAspectRatio(
-                      size.height > 0 ? size.width / size.height : 1.0,
-                    );
-                    return Listener(
-                      key: const Key('sketch_canvas_surface'),
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: (event) {
-                        if (_activePointerId != null) return;
-                        _activePointerId = event.pointer;
-                        controller.startStroke(event.localPosition, size);
-                      },
-                      onPointerMove: (event) {
-                        if (event.pointer != _activePointerId) return;
-                        controller.appendPoint(event.localPosition, size);
-                      },
-                      onPointerUp: (event) {
-                        if (event.pointer != _activePointerId) return;
-                        _activePointerId = null;
-                        controller.endStroke();
-                      },
-                      onPointerCancel: (event) {
-                        if (event.pointer != _activePointerId) return;
-                        _activePointerId = null;
-                        controller.cancelActiveStroke();
-                      },
-                      child: RepaintBoundary(
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            CustomPaint(
-                              painter: SketchStrokePainter(
-                                strokes: controller.renderableStrokes,
-                                revision: controller.revision,
-                                showDotGrid: true,
-                              ),
-                            ),
-                            if (!controller.hasStrokes)
-                              IgnorePointer(
-                                child: Center(
-                                  child: Text(
-                                    'Draw with your finger',
-                                    style: TextStyle(
-                                      color: const Color(0xFF64748B)
-                                          .withValues(alpha: 0.75),
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w500,
-                                      letterSpacing: 0.1,
-                                    ),
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: kBitmapWidth / kBitmapHeight,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: kPaperColor,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: const Color(0xFFCBD5E1),
+                        width: 1.5,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final size = Size(
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                        );
+                        return Listener(
+                          key: const Key('sketch_canvas_surface'),
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (event) {
+                            if (_activePointerId != null) return;
+                            _activePointerId = event.pointer;
+                            controller.startStroke(event.localPosition, size);
+                          },
+                          onPointerMove: (event) {
+                            if (event.pointer != _activePointerId) return;
+                            controller.appendPoint(event.localPosition, size);
+                          },
+                          onPointerUp: (event) {
+                            if (event.pointer != _activePointerId) return;
+                            _activePointerId = null;
+                            controller.endStroke();
+                          },
+                          onPointerCancel: (event) {
+                            if (event.pointer != _activePointerId) return;
+                            _activePointerId = null;
+                            controller.cancelActiveStroke();
+                          },
+                          child: RepaintBoundary(
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                CustomPaint(
+                                  painter: BitmapPainter(
+                                    pixels: controller.pixels,
+                                    width: kBitmapWidth,
+                                    height: kBitmapHeight,
+                                    palette: kBitmapPalette,
+                                    revision: controller.revision,
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
+                                if (!controller.hasContent)
+                                  IgnorePointer(
+                                    child: Center(
+                                      child: Text(
+                                        'Draw with your finger',
+                                        style: TextStyle(
+                                          color: const Color(0xFF64748B)
+                                              .withValues(alpha: 0.75),
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w500,
+                                          letterSpacing: 0.1,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -276,6 +362,13 @@ class _ToolbarStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Widget divider(double hMargin) => Container(
+          width: 1,
+          height: 22,
+          margin: EdgeInsets.symmetric(horizontal: hMargin),
+          color: const Color(0xFFE2E8F0),
+        );
+
     return Material(
       color: Colors.white,
       shape: RoundedRectangleBorder(
@@ -295,30 +388,42 @@ class _ToolbarStrip extends StatelessWidget {
                       _ColorSwatchButton(
                         key: Key('ink_swatch_$i'),
                         color: kSketchInkPalette[i],
-                        selected: controller.selectedColor.toARGB32() ==
-                            kSketchInkPalette[i].toARGB32(),
+                        selected: !controller.isEraser &&
+                            controller.selectedColor.toARGB32() ==
+                                kSketchInkPalette[i].toARGB32(),
                         onTap: () =>
                             controller.selectColor(kSketchInkPalette[i]),
                       ),
                       const SizedBox(width: 5),
                     ],
-                    Container(
-                      width: 1,
-                      height: 22,
-                      margin: const EdgeInsets.symmetric(horizontal: 6),
-                      color: const Color(0xFFE2E8F0),
+                    IconButton(
+                      key: const Key('canvas_eraser_button'),
+                      tooltip: 'Eraser',
+                      visualDensity: VisualDensity.compact,
+                      constraints:
+                          const BoxConstraints(minWidth: 32, minHeight: 32),
+                      padding: EdgeInsets.zero,
+                      isSelected: controller.isEraser,
+                      style: IconButton.styleFrom(
+                        backgroundColor: controller.isEraser
+                            ? const Color(0xFF1D4ED8).withValues(alpha: 0.10)
+                            : Colors.transparent,
+                      ),
+                      onPressed: controller.selectEraser,
+                      icon:
+                          const Icon(Icons.auto_fix_normal_outlined, size: 20),
                     ),
+                    divider(6),
                     for (final brush in kBrushSizes) ...[
                       _BrushSizeButton(
                         key: Key('brush_${brush.label.toLowerCase()}'),
                         label: brush.label,
                         previewRadius: brush.previewRadius,
-                        selected: controller.selectedNormalizedWidth ==
-                            brush.normalizedWidth,
-                        activeColor: controller.selectedColor,
-                        onTap: () => controller.selectNormalizedWidth(
-                          brush.normalizedWidth,
-                        ),
+                        selected: controller.selectedDiameter == brush.diameter,
+                        activeColor: controller.isEraser
+                            ? const Color(0xFF94A3B8)
+                            : controller.selectedColor,
+                        onTap: () => controller.selectDiameter(brush.diameter),
                       ),
                       const SizedBox(width: 4),
                     ],
@@ -326,19 +431,14 @@ class _ToolbarStrip extends StatelessWidget {
                 ),
               ),
             ),
-            Container(
-              width: 1,
-              height: 22,
-              margin: const EdgeInsets.symmetric(horizontal: 4),
-              color: const Color(0xFFE2E8F0),
-            ),
+            divider(4),
             IconButton(
               key: const Key('canvas_undo_button'),
               tooltip: 'Undo stroke',
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               padding: EdgeInsets.zero,
-              onPressed: controller.hasStrokes ? controller.undo : null,
+              onPressed: controller.canUndo ? controller.undo : null,
               icon: const Icon(Icons.undo_rounded, size: 20),
             ),
             IconButton(
@@ -347,7 +447,9 @@ class _ToolbarStrip extends StatelessWidget {
               visualDensity: VisualDensity.compact,
               constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
               padding: EdgeInsets.zero,
-              onPressed: controller.hasStrokes ? controller.clear : null,
+              onPressed: controller.hasContent || controller.canUndo
+                  ? controller.clear
+                  : null,
               icon: const Icon(Icons.delete_sweep_outlined, size: 20),
             ),
           ],
@@ -444,18 +546,26 @@ class _BrushSizeButton extends StatelessWidget {
   }
 }
 
-/// Shared custom painter used by both [DrawingCanvas] and read-only previews.
-class SketchStrokePainter extends CustomPainter {
-  final List<DrawingStroke> strokes;
+/// Paints a palette-indexed bitmap scaled into [targetRect] (or the whole
+/// canvas) with crisp, non-antialiased pixels. Shared by [DrawingCanvas] and
+/// read-only previews.
+class BitmapPainter extends CustomPainter {
+  final Uint8List pixels;
+  final int width;
+  final int height;
+  final List<int> palette;
   final int revision;
-  final bool showDotGrid;
   final Rect? targetRect;
+  final bool paintPaper;
 
-  const SketchStrokePainter({
-    required this.strokes,
+  const BitmapPainter({
+    required this.pixels,
+    required this.width,
+    required this.height,
+    required this.palette,
     this.revision = 0,
-    this.showDotGrid = false,
     this.targetRect,
+    this.paintPaper = false,
   });
 
   @override
@@ -463,66 +573,52 @@ class SketchStrokePainter extends CustomPainter {
     final rect = targetRect ?? Offset.zero & size;
     if (rect.width <= 0 || rect.height <= 0) return;
 
-    if (showDotGrid) {
-      final dotPaint = Paint()
-        ..color = const Color(0xFFCBD5E1).withValues(alpha: 0.65)
-        ..style = PaintingStyle.fill;
-      const spacing = 22.0;
-      for (double y = rect.top + spacing; y < rect.bottom; y += spacing) {
-        for (double x = rect.left + spacing; x < rect.right; x += spacing) {
-          canvas.drawCircle(Offset(x, y), 1.1, dotPaint);
+    canvas.save();
+    canvas.translate(rect.left, rect.top);
+    canvas.scale(rect.width / width, rect.height / height);
+
+    if (paintPaper) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+        Paint()..color = Color(palette[0]),
+      );
+    }
+
+    // One path per palette color, built from horizontal pixel runs.
+    final paths = <int, Path>{};
+    for (var y = 0; y < height; y++) {
+      final row = y * width;
+      var x = 0;
+      while (x < width) {
+        final idx = pixels[row + x];
+        final start = x;
+        while (x < width && pixels[row + x] == idx) {
+          x++;
+        }
+        if (idx != 0) {
+          paths.putIfAbsent(idx, Path.new).addRect(
+                Rect.fromLTRB(
+                  start.toDouble(),
+                  y.toDouble(),
+                  x.toDouble(),
+                  y + 1.0,
+                ),
+              );
         }
       }
     }
-
-    final shortestSide = math.min(rect.width, rect.height);
-
-    for (final stroke in strokes) {
-      if (stroke.points.isEmpty) continue;
-      final pixelWidth = math.max(1.5, stroke.strokeWidth * shortestSide);
-      final paint = Paint()
-        ..color = Color(stroke.colorValue)
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = pixelWidth;
-
-      if (stroke.points.length == 1) {
-        final pt = _project(stroke.points.first, rect);
-        paint.style = PaintingStyle.fill;
-        canvas.drawCircle(pt, pixelWidth / 2, paint);
-        continue;
-      }
-
-      paint.style = PaintingStyle.stroke;
-      final path = Path();
-      final first = _project(stroke.points.first, rect);
-      path.moveTo(first.dx, first.dy);
-
-      for (var i = 1; i < stroke.points.length - 1; i++) {
-        final current = _project(stroke.points[i], rect);
-        final next = _project(stroke.points[i + 1], rect);
-        final mid = Offset(
-          (current.dx + next.dx) / 2,
-          (current.dy + next.dy) / 2,
-        );
-        path.quadraticBezierTo(current.dx, current.dy, mid.dx, mid.dy);
-      }
-
-      final last = _project(stroke.points.last, rect);
-      path.lineTo(last.dx, last.dy);
-      canvas.drawPath(path, paint);
+    final paint = Paint()..isAntiAlias = false;
+    for (final entry in paths.entries) {
+      paint.color = Color(palette[math.min(entry.key, palette.length - 1)]);
+      canvas.drawPath(entry.value, paint);
     }
+    canvas.restore();
   }
 
-  static Offset _project(DrawingPoint pt, Rect rect) => Offset(
-        rect.left + pt.x * rect.width,
-        rect.top + pt.y * rect.height,
-      );
-
   @override
-  bool shouldRepaint(covariant SketchStrokePainter oldDelegate) =>
+  bool shouldRepaint(covariant BitmapPainter oldDelegate) =>
       oldDelegate.revision != revision ||
-      oldDelegate.strokes != strokes ||
-      oldDelegate.showDotGrid != showDotGrid ||
-      oldDelegate.targetRect != targetRect;
+      !identical(oldDelegate.pixels, pixels) ||
+      oldDelegate.targetRect != targetRect ||
+      oldDelegate.paintPaper != paintPaper;
 }

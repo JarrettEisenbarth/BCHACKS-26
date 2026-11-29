@@ -1,196 +1,187 @@
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
-/// A normalized 2D point within a drawing canvas (`0.0` to `1.0` on each axis).
-class DrawingPoint {
-  final double x;
-  final double y;
+/// Fixed bitmap size: 9:16 portrait. Scales exactly 3x onto 1080x1920 screens.
+const int kBitmapWidth = 360;
+const int kBitmapHeight = 640;
 
-  const DrawingPoint(this.x, this.y);
+/// Palette entries per drawing (index 0 is always paper).
+const int kMaxPaletteSize = 16;
 
-  /// Clamps coordinates to `[0.0, 1.0]` and rounds to 4 decimal places so
-  /// serialized stroke payloads stay compact over BLE / P2P mesh links.
-  static double _compact(double value) {
-    if (value.isNaN || value.isInfinite) return 0.0;
-    final clamped = value.clamp(0.0, 1.0);
-    return (clamped * 10000).roundToDouble() / 10000;
-  }
+/// Upper bound on RLE bytes (before base64) accepted for send/parse, keeping
+/// mesh documents small enough to relay over BLE.
+const int kMaxEncodedBytes = 64 * 1024;
 
-  List<double> toJson() => [_compact(x), _compact(y)];
+const int _maxDimension = 2048;
 
-  static DrawingPoint? tryFromDynamic(Object? raw) {
-    if (raw is List && raw.length >= 2) {
-      final rx = raw[0];
-      final ry = raw[1];
-      if (rx is num && ry is num) {
-        return DrawingPoint(_compact(rx.toDouble()), _compact(ry.toDouble()));
-      }
-    } else if (raw is Map) {
-      final rx = raw['x'];
-      final ry = raw['y'];
-      if (rx is num && ry is num) {
-        return DrawingPoint(_compact(rx.toDouble()), _compact(ry.toDouble()));
-      }
-    }
-    return null;
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is DrawingPoint &&
-          _compact(x) == _compact(other.x) &&
-          _compact(y) == _compact(other.y);
-
-  @override
-  int get hashCode => Object.hash(_compact(x), _compact(y));
-}
-
-/// A continuous finger stroke drawn on screen.
+/// Raster drawing synced inside `Message.drawing`.
 ///
-/// [strokeWidth] is stored normalized relative to the canvas `shortestSide` so
-/// line weight scales proportionally across phone and tablet screens.
-class DrawingStroke {
-  final int colorValue;
-  final double strokeWidth;
-  final List<DrawingPoint> points;
-
-  const DrawingStroke({
-    required this.colorValue,
-    required this.strokeWidth,
-    required this.points,
-  });
-
-  static double _compactWidth(double value) {
-    if (value.isNaN || value.isInfinite) return 0.01;
-    final clamped = value.clamp(0.002, 0.2);
-    return (clamped * 10000).roundToDouble() / 10000;
-  }
-
-  Map<String, dynamic> toJson() => {
-        'c': colorValue,
-        'w': _compactWidth(strokeWidth),
-        'p': points.map((pt) => pt.toJson()).toList(),
-      };
-
-  static DrawingStroke? tryFromDynamic(Object? raw) {
-    if (raw is! Map) return null;
-    final rawColor = raw['c'] ?? raw['color'];
-    final rawWidth = raw['w'] ?? raw['strokeWidth'] ?? 0.012;
-    final rawPoints = raw['p'] ?? raw['points'];
-
-    if (rawColor is! num || rawWidth is! num || rawPoints is! List) {
-      return null;
-    }
-
-    final parsedPoints = <DrawingPoint>[];
-    for (final item in rawPoints) {
-      final pt = DrawingPoint.tryFromDynamic(item);
-      if (pt != null) {
-        parsedPoints.add(pt);
-      }
-    }
-    if (parsedPoints.isEmpty) return null;
-
-    return DrawingStroke(
-      colorValue: rawColor.toInt(),
-      strokeWidth: _compactWidth(rawWidth.toDouble()),
-      points: List.unmodifiable(parsedPoints),
-    );
-  }
-}
-
-/// Complete vector drawing payload synced inside `Message.drawing`.
+/// Each pixel stores a palette index (`0` = paper). Serialized as run-length
+/// encoded indices (index byte + LEB128 run length) in base64, so mostly-blank
+/// sketches stay a few KB.
 class DrawingPayload {
-  static const int currentVersion = 1;
+  static const int currentVersion = 2;
+  static const String typeTag = 'bitmap';
 
-  final int version;
+  final int width;
+  final int height;
 
-  /// Width-to-height ratio of the source canvas so previews preserve geometry
-  /// without stretching across devices with different screen proportions.
-  final double aspectRatio;
-  final List<DrawingStroke> strokes;
+  /// ARGB colors; `palette[0]` is the paper color.
+  final List<int> palette;
 
-  const DrawingPayload({
-    this.version = currentVersion,
-    this.aspectRatio = 1.0,
-    required this.strokes,
-  });
+  /// Row-major palette indices, `width * height` long.
+  final Uint8List pixels;
 
-  bool get isEmpty => strokes.isEmpty;
-  bool get isNotEmpty => strokes.isNotEmpty;
+  DrawingPayload({
+    required this.width,
+    required this.height,
+    required this.palette,
+    required this.pixels,
+  })  : assert(pixels.length == width * height),
+        assert(palette.isNotEmpty && palette.length <= kMaxPaletteSize);
 
-  int get totalPoints =>
-      strokes.fold<int>(0, (sum, stroke) => sum + stroke.points.length);
+  factory DrawingPayload.blank({required List<int> palette}) => DrawingPayload(
+        width: kBitmapWidth,
+        height: kBitmapHeight,
+        palette: palette,
+        pixels: Uint8List(kBitmapWidth * kBitmapHeight),
+      );
 
-  static double _sanitizeAspect(double ratio) {
-    if (ratio.isNaN || ratio.isInfinite || ratio <= 0) return 1.0;
-    final clamped = ratio.clamp(0.25, 4.0);
-    return (clamped * 1000).roundToDouble() / 1000;
-  }
+  double get aspectRatio => width / height;
+
+  bool get isEmpty => !pixels.any((p) => p != 0);
+  bool get isNotEmpty => !isEmpty;
+
+  /// RLE bytes (before base64).
+  late final Uint8List rle = encodeRle(pixels);
+
+  int get encodedSize => rle.length;
 
   Map<String, dynamic> toJson() => {
-        'type': 'sketch',
-        'v': version,
-        'ar': _sanitizeAspect(aspectRatio),
-        'strokes': strokes.map((s) => s.toJson()).toList(),
+        'type': typeTag,
+        'v': currentVersion,
+        'w': width,
+        'h': height,
+        'pal': palette,
+        'rle': base64Encode(rle),
       };
 
-  /// Safely parses a [DrawingPayload] from Ditto's untyped `Map` / JSON object,
-  /// returning `null` if [raw] is not a valid sketch structure.
+  static final Expando<DrawingPayload> _parseCache = Expando();
+
+  /// Parses a bitmap payload from Ditto's untyped `Map`, returning `null` for
+  /// anything malformed (wrong type, bad dimensions, corrupt RLE, out-of-range
+  /// palette indices).
   static DrawingPayload? tryParse(Object? raw) {
     if (raw is DrawingPayload) return raw;
     if (raw is! Map) return null;
+    final cached = _parseCache[raw];
+    if (cached != null) return cached;
 
-    final rawStrokes = raw['strokes'];
-    if (rawStrokes is! List) return null;
-
-    final parsedStrokes = <DrawingStroke>[];
-    for (final s in rawStrokes) {
-      final stroke = DrawingStroke.tryFromDynamic(s);
-      if (stroke != null) {
-        parsedStrokes.add(stroke);
-      }
-    }
-
-    // Distinguish an empty sketch (`{'type': 'sketch', 'strokes': []}`) from an
-    // arbitrary map that happened to contain non-parseable stroke data.
-    if (parsedStrokes.isEmpty &&
-        rawStrokes.isNotEmpty &&
-        raw['type'] != 'sketch') {
+    if (raw['type'] != typeTag) return null;
+    final w = raw['w'];
+    final h = raw['h'];
+    final rawPalette = raw['pal'];
+    final rawRle = raw['rle'];
+    if (w is! int || h is! int || rawPalette is! List || rawRle is! String) {
       return null;
     }
+    if (w <= 0 || h <= 0 || w > _maxDimension || h > _maxDimension) {
+      return null;
+    }
+    if (rawPalette.isEmpty || rawPalette.length > kMaxPaletteSize) return null;
+    final palette = <int>[];
+    for (final c in rawPalette) {
+      if (c is! num) return null;
+      palette.add(c.toInt());
+    }
 
-    final rawVersion = raw['v'];
-    final rawAspect = raw['ar'] ?? raw['aspectRatio'];
+    final Uint8List bytes;
+    try {
+      bytes = base64Decode(rawRle);
+    } on FormatException {
+      return null;
+    }
+    if (bytes.length > kMaxEncodedBytes) return null;
 
-    return DrawingPayload(
-      version: rawVersion is int ? rawVersion : currentVersion,
-      aspectRatio:
-          rawAspect is num ? _sanitizeAspect(rawAspect.toDouble()) : 1.0,
-      strokes: List.unmodifiable(parsedStrokes),
+    final pixels = decodeRle(bytes, w * h, palette.length);
+    if (pixels == null) return null;
+
+    final payload = DrawingPayload(
+      width: w,
+      height: h,
+      palette: List.unmodifiable(palette),
+      pixels: pixels,
     );
+    _parseCache[raw] = payload;
+    return payload;
   }
 
-  /// Computes the largest centered rectangle inside [bounds] that preserves
+  /// Encodes [pixels] as `(index, LEB128 runLength)` pairs.
+  static Uint8List encodeRle(Uint8List pixels) {
+    final out = BytesBuilder(copy: false);
+    var i = 0;
+    while (i < pixels.length) {
+      final value = pixels[i];
+      var run = 1;
+      while (i + run < pixels.length && pixels[i + run] == value) {
+        run++;
+      }
+      out.addByte(value);
+      var n = run;
+      while (n >= 0x80) {
+        out.addByte((n & 0x7F) | 0x80);
+        n >>= 7;
+      }
+      out.addByte(n);
+      i += run;
+    }
+    return out.takeBytes();
+  }
+
+  /// Decodes [bytes] into exactly [length] pixels, or `null` if corrupt.
+  static Uint8List? decodeRle(Uint8List bytes, int length, int paletteLength) {
+    final pixels = Uint8List(length);
+    var pos = 0;
+    var i = 0;
+    while (i < bytes.length) {
+      final value = bytes[i++];
+      if (value >= paletteLength) return null;
+      var run = 0;
+      var shift = 0;
+      while (true) {
+        if (i >= bytes.length || shift > 28) return null;
+        final b = bytes[i++];
+        run |= (b & 0x7F) << shift;
+        if (b & 0x80 == 0) break;
+        shift += 7;
+      }
+      if (run <= 0 || pos + run > length) return null;
+      if (value != 0) pixels.fillRange(pos, pos + run, value);
+      pos += run;
+    }
+    return pos == length ? pixels : null;
+  }
+
+  /// Computes the largest centered rectangle inside the bounds that preserves
   /// [aspectRatio].
   static ({double left, double top, double width, double height}) fitInside(
     double boundsWidth,
     double boundsHeight,
     double aspectRatio,
   ) {
-    final safeAspect = _sanitizeAspect(aspectRatio);
-    if (boundsWidth <= 0 || boundsHeight <= 0) {
+    if (boundsWidth <= 0 || boundsHeight <= 0 || aspectRatio <= 0) {
       return (left: 0, top: 0, width: 0, height: 0);
     }
     final boundsAspect = boundsWidth / boundsHeight;
     late final double width;
     late final double height;
-    if (boundsAspect > safeAspect) {
+    if (boundsAspect > aspectRatio) {
       height = boundsHeight;
-      width = height * safeAspect;
+      width = height * aspectRatio;
     } else {
       width = boundsWidth;
-      height = math.max(1.0, width / safeAspect);
+      height = math.max(1.0, width / aspectRatio);
     }
     return (
       left: (boundsWidth - width) / 2,
@@ -198,5 +189,60 @@ class DrawingPayload {
       width: width,
       height: height,
     );
+  }
+}
+
+/// Paints a round-brush line from `(x0, y0)` to `(x1, y1)` (bitmap pixel
+/// coordinates) into [pixels] with palette [index].
+void stampSegment(
+  Uint8List pixels,
+  int width,
+  int height, {
+  required double x0,
+  required double y0,
+  required double x1,
+  required double y1,
+  required double diameter,
+  required int index,
+}) {
+  final r = math.max(0.5, diameter / 2);
+  final dx = x1 - x0;
+  final dy = y1 - y0;
+  final dist = math.sqrt(dx * dx + dy * dy);
+  final steps = math.max(1, (dist / math.max(0.5, r * 0.5)).ceil());
+  for (var s = 0; s <= steps; s++) {
+    final t = s / steps;
+    _stampDisc(pixels, width, height, x0 + dx * t, y0 + dy * t, r, index);
+  }
+}
+
+void _stampDisc(
+  Uint8List pixels,
+  int width,
+  int height,
+  double cx,
+  double cy,
+  double r,
+  int index,
+) {
+  final r2 = r * r;
+  final yStart = math.max(0, (cy - r).floor());
+  final yEnd = math.min(height - 1, (cy + r).ceil());
+  for (var y = yStart; y <= yEnd; y++) {
+    final py = y + 0.5 - cy;
+    final py2 = py * py;
+    if (py2 > r2) continue;
+    final half = math.sqrt(r2 - py2);
+    final xStart = math.max(0, (cx - half - 0.5).ceil());
+    final xEnd = math.min(width - 1, (cx + half - 0.5).floor());
+    if (xEnd >= xStart) {
+      pixels.fillRange(y * width + xStart, y * width + xEnd + 1, index);
+    }
+  }
+  // Guarantee the pixel under the brush center is set for tiny brushes.
+  final px = cx.floor();
+  final py = cy.floor();
+  if (px >= 0 && px < width && py >= 0 && py < height) {
+    pixels[py * width + px] = index;
   }
 }

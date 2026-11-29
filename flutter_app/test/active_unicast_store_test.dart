@@ -7,34 +7,37 @@ import 'package:flutter_quickstart/mesh_peer_resolver.dart';
 import 'package:flutter_quickstart/message.dart';
 import 'package:flutter_quickstart/messenger_session.dart';
 import 'package:flutter_quickstart/user.dart';
+import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
+
+DrawingPayload sampleSketch(double x0, double y0, double x1, double y1,
+    {int inkIndex = 2}) {
+  final payload = DrawingPayload.blank(palette: kBitmapPalette);
+  stampSegment(
+    payload.pixels,
+    payload.width,
+    payload.height,
+    x0: x0 * kBitmapWidth,
+    y0: y0 * kBitmapHeight,
+    x1: x1 * kBitmapWidth,
+    y1: y1 * kBitmapHeight,
+    diameter: 6,
+    index: inkIndex,
+  );
+  return payload;
+}
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  const sampleDrawingA = DrawingPayload(
-    strokes: [
-      DrawingStroke(
-        colorValue: 0xFF1D4ED8,
-        strokeWidth: 0.016,
-        points: [DrawingPoint(0.1, 0.1), DrawingPoint(0.8, 0.8)],
-      ),
-    ],
-  );
+  final sampleDrawingA = sampleSketch(0.1, 0.1, 0.8, 0.8, inkIndex: 2);
 
-  const sampleDrawingB = DrawingPayload(
-    strokes: [
-      DrawingStroke(
-        colorValue: 0xFFE11D48,
-        strokeWidth: 0.030,
-        points: [DrawingPoint(0.2, 0.7), DrawingPoint(0.9, 0.2)],
-      ),
-    ],
-  );
+  final sampleDrawingB = sampleSketch(0.2, 0.7, 0.9, 0.2, inkIndex: 3);
 
   group('ActiveUnicastStore', () {
-    test('persists one main unicast, tracks delivered peers, and reloads cleanly',
+    test(
+        'persists one main unicast, tracks delivered peers, and reloads cleanly',
         () async {
       final store = ActiveUnicastStore();
       await store.load();
@@ -76,10 +79,7 @@ void main() {
         reloaded.activeUnicast!.deliveredPeerIds,
         equals({'peer-bob', 'peer-charlie'}),
       );
-      expect(
-        reloaded.activeUnicast!.drawingPayload?.strokes.length,
-        equals(1),
-      );
+      expect(reloaded.activeUnicast!.drawingPayload?.isNotEmpty, isTrue);
     });
 
     test(
@@ -102,10 +102,9 @@ void main() {
       );
       expect(store.activeUnicast!.batchId, 'intro-2');
       expect(second.deliveredPeerIds, isEmpty);
-      expect(
-        store.activeUnicast!.drawingPayload?.strokes.first.colorValue,
-        0xFFE11D48,
-      );
+      final reloadedB = store.activeUnicast!.drawingPayload!;
+      expect(reloadedB.pixels, contains(3));
+      expect(reloadedB.palette[3], 0xFFE11D48);
 
       // Late delivery callback from stale batch is ignored.
       final staleRecorded = await store.markPeersDelivered(

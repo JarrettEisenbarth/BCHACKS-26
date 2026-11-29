@@ -111,7 +111,7 @@ class _SendButton extends StatelessWidget {
     return ListenableBuilder(
       listenable: canvasController,
       builder: (context, _) {
-        final canSend = canvasController.hasStrokes && !isSending;
+        final canSend = canvasController.hasContent && !isSending;
         final buttonLabel = isSending
             ? 'Sending'
             : isDirect

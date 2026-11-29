@@ -18,6 +18,24 @@ import 'package:flutter_quickstart/messenger_session.dart';
 import 'package:flutter_quickstart/user.dart';
 import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
 
+/// Bitmap sketch with one diagonal line between normalized points.
+DrawingPayload sampleSketch(double x0, double y0, double x1, double y1,
+    {int inkIndex = 2}) {
+  final payload = DrawingPayload.blank(palette: kBitmapPalette);
+  stampSegment(
+    payload.pixels,
+    payload.width,
+    payload.height,
+    x0: x0 * kBitmapWidth,
+    y0: y0 * kBitmapHeight,
+    x1: x1 * kBitmapWidth,
+    y1: y1 * kBitmapHeight,
+    diameter: 6,
+    index: inkIndex,
+  );
+  return payload;
+}
+
 class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   LocalUser _localUser;
   bool _syncActive = true;
@@ -77,7 +95,8 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   List<ContactEntry> get contacts => _addressBookStore.contacts;
 
   @override
-  ContactEntry? getContact(String userId) => _addressBookStore.getContact(userId);
+  ContactEntry? getContact(String userId) =>
+      _addressBookStore.getContact(userId);
 
   List<Message> get rawWireMessages => List.unmodifiable(
         _rawMessages.where((m) => !m.deleted),
@@ -324,7 +343,7 @@ void main() {
       );
 
       expect(find.text('Draw with your finger'), findsOneWidget);
-      expect(controller.hasStrokes, isFalse);
+      expect(controller.hasContent, isFalse);
 
       await tester.drag(
         find.byKey(const Key('sketch_canvas_surface')),
@@ -332,7 +351,7 @@ void main() {
       );
       await tester.pump();
 
-      expect(controller.strokes.length, 1);
+      expect(controller.strokeCount, 1);
       expect(find.text('Draw with your finger'), findsNothing);
 
       await tester.tap(find.byKey(const Key('ink_swatch_2')));
@@ -342,15 +361,16 @@ void main() {
       );
       await tester.pump();
 
-      expect(controller.strokes.length, 2);
+      expect(controller.strokeCount, 2);
 
       await tester.tap(find.byKey(const Key('canvas_undo_button')));
       await tester.pump();
-      expect(controller.strokes.length, 1);
+      expect(controller.strokeCount, 1);
 
       await tester.tap(find.byKey(const Key('canvas_clear_button')));
       await tester.pump();
-      expect(controller.strokes, isEmpty);
+      expect(controller.strokeCount, 0);
+      expect(controller.hasContent, isFalse);
       expect(find.text('Draw with your finger'), findsOneWidget);
     });
   });
@@ -379,15 +399,7 @@ void main() {
             recipientId: alice.id,
             senderName: 'Bob',
             senderPublicKey: bob.user.publicKey,
-            drawing: const DrawingPayload(
-              strokes: [
-                DrawingStroke(
-                  colorValue: 0xFF1D4ED8,
-                  strokeWidth: 0.016,
-                  points: [DrawingPoint(0.1, 0.1), DrawingPoint(0.9, 0.9)],
-                ),
-              ],
-            ).toJson(),
+            drawing: sampleSketch(0.1, 0.1, 0.9, 0.9, inkIndex: 2).toJson(),
           ),
         );
         await tester.pumpAndSettle();
@@ -433,11 +445,11 @@ void main() {
         final sentE2ee = session.rawWireMessages.first;
         expect(sentE2ee.encrypted, isTrue);
         expect(sentE2ee.recipientId, bob.id);
-        expect(jsonEncode(sentE2ee.toJson()), isNot(contains('"strokes"')));
+        expect(jsonEncode(sentE2ee.toJson()), isNot(contains('"rle"')));
 
         // Bob can decrypt it; intermediate relay Charlie cannot!
         final bobDecrypted = await sentE2ee.decryptDrawing(bob);
-        expect(DrawingPayload.tryParse(bobDecrypted)?.strokes.length, 1);
+        expect(DrawingPayload.tryParse(bobDecrypted)?.isNotEmpty, isTrue);
         await expectLater(
           () => sentE2ee.decryptDrawing(charlieRelay),
           throwsException,
@@ -448,15 +460,7 @@ void main() {
           id: 'msg-bob-e2ee-2',
           sender: bob,
           recipient: alice.user,
-          drawing: const DrawingPayload(
-            strokes: [
-              DrawingStroke(
-                colorValue: 0xFF059669,
-                strokeWidth: 0.02,
-                points: [DrawingPoint(0.3, 0.3), DrawingPoint(0.7, 0.7)],
-              ),
-            ],
-          ).toJson(),
+          drawing: sampleSketch(0.3, 0.3, 0.7, 0.7, inkIndex: 4).toJson(),
         );
         await session.simulateIncomingMessage(bobEncryptedReply);
 
@@ -503,7 +507,8 @@ void main() {
         await tester.tap(resetBtn);
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('confirm_reset_identity_button')));
+        await tester
+            .tap(find.byKey(const Key('confirm_reset_identity_button')));
         await tester.pumpAndSettle();
 
         expect(session.localUser.id, isNot(equals(previousId)));
@@ -544,7 +549,8 @@ void main() {
         expect(session.rawWireMessages, isEmpty);
         expect(find.byKey(const Key('active_unicast_banner')), findsOneWidget);
         expect(
-          find.textContaining('Main unicast set — broadcasting to all new peers'),
+          find.textContaining(
+              'Main unicast set — broadcasting to all new peers'),
           findsOneWidget,
         );
         expect(session.messages.length, 1);
@@ -642,7 +648,7 @@ void main() {
           equals(secondBatchId),
         );
 
-        // 6. Edit loads strokes onto canvas; Clear stops broadcasting and clears Inbox card.
+        // 6. Edit loads the bitmap onto canvas; Clear stops broadcasting and clears Inbox card.
         await tester.tap(find.byKey(const Key('edit_active_unicast_button')));
         await tester.pumpAndSettle();
         expect(find.text('Draw with your finger'), findsNothing);
@@ -705,18 +711,11 @@ void main() {
         );
         addTearDown(session.disposeSession);
 
-        const sketch = DrawingPayload(
-          strokes: [
-            DrawingStroke(
-              colorValue: 0xFF1D4ED8,
-              strokeWidth: 0.016,
-              points: [DrawingPoint(0.15, 0.15), DrawingPoint(0.85, 0.85)],
-            ),
-          ],
-        );
+        final sketch = sampleSketch(0.15, 0.15, 0.85, 0.85, inkIndex: 2);
 
         final nowUtc = DateTime.now().toUtc();
-        final twoMinsAgo = nowUtc.subtract(const Duration(minutes: 2, seconds: 10));
+        final twoMinsAgo =
+            nowUtc.subtract(const Duration(minutes: 2, seconds: 10));
         final oneDayAgo = nowUtc.subtract(const Duration(hours: 26));
         final threeDaysAgo = nowUtc.subtract(const Duration(days: 3));
         final expectedActualTimestamp =
@@ -767,8 +766,10 @@ void main() {
         expect(find.byKey(Key('chat_thread_${bob.id}')), findsOneWidget);
         expect(find.byKey(Key('chat_thread_${charlie.id}')), findsOneWidget);
         expect(find.byKey(Key('chat_thread_${dana.id}')), findsOneWidget);
-        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsNothing);
-        expect(find.byKey(const Key('message_card_msg-charlie-day')), findsNothing);
+        expect(
+            find.byKey(const Key('message_card_msg-bob-recent')), findsNothing);
+        expect(find.byKey(const Key('message_card_msg-charlie-day')),
+            findsNothing);
 
         // Discord-style timestamps on chat rows: 2 mins ago -> 1 day ago -> actual timestamp.
         expect(
@@ -782,7 +783,9 @@ void main() {
           '1 day ago',
         );
         expect(
-          tester.widget<Text>(find.byKey(Key('chat_timestamp_${dana.id}'))).data,
+          tester
+              .widget<Text>(find.byKey(Key('chat_timestamp_${dana.id}')))
+              .data,
           expectedActualTimestamp,
         );
 
@@ -791,9 +794,12 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.byKey(Key('chat_header_title_${bob.id}')), findsOneWidget);
-        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsOneWidget);
-        expect(find.byKey(const Key('message_card_msg-charlie-day')), findsNothing);
-        expect(find.byKey(const Key('message_card_msg-dana-old')), findsNothing);
+        expect(find.byKey(const Key('message_card_msg-bob-recent')),
+            findsOneWidget);
+        expect(find.byKey(const Key('message_card_msg-charlie-day')),
+            findsNothing);
+        expect(
+            find.byKey(const Key('message_card_msg-dana-old')), findsNothing);
         expect(
           tester
               .widget<Text>(
@@ -816,14 +822,15 @@ void main() {
         await tester.tap(find.byKey(const Key('send_sketch_button')));
         await tester.pumpAndSettle();
 
-        final sentToBob = session.rawWireMessages
-            .firstWhere((m) => m.senderId == alice.id && m.recipientId == bob.id);
+        final sentToBob = session.rawWireMessages.firstWhere(
+            (m) => m.senderId == alice.id && m.recipientId == bob.id);
 
         await tester.tap(find.text('Inbox'));
         await tester.pumpAndSettle();
 
         // Both Bob's incoming sketch and Alice's outgoing reply are in Bob's chat!
-        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsOneWidget);
+        expect(find.byKey(const Key('message_card_msg-bob-recent')),
+            findsOneWidget);
         expect(
           find.byKey(Key('message_card_${sentToBob.id}')),
           findsOneWidget,
@@ -844,8 +851,10 @@ void main() {
         await tester.tap(find.byKey(Key('chat_thread_${dana.id}')));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const Key('message_card_msg-dana-old')), findsOneWidget);
-        expect(find.byKey(const Key('message_card_msg-bob-recent')), findsNothing);
+        expect(
+            find.byKey(const Key('message_card_msg-dana-old')), findsOneWidget);
+        expect(
+            find.byKey(const Key('message_card_msg-bob-recent')), findsNothing);
         expect(
           tester
               .widget<Text>(
