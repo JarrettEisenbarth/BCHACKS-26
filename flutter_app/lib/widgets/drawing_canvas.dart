@@ -4,8 +4,10 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../drawing_model.dart';
+import '../pixel_font.dart';
 import '../ui/pixel_box.dart';
 import '../ui/pixel_theme.dart';
+import 'canvas_text_dialog.dart';
 
 /// Faint "Draw here!" hint shown on a blank canvas until the first touch.
 /// Pre-extracted from the white background at bitmap resolution (1 image px =
@@ -45,7 +47,19 @@ const List<({String label, double diameter, double previewRadius})>
   (label: 'Bold', diameter: 12.0, previewRadius: 8.5),
 ];
 
-class _Stroke {
+// Bitmap pixels per font pixel.
+const double kMinTextScale = 1;
+const double kMaxTextScale = 16;
+
+// Snap to quarter turns / whole scales when close. Whole scales keep every
+// font pixel the same size.
+const double _rotationSnap = 0.09;
+const double _scaleSnap = 0.12;
+
+/// Undo history entry.
+sealed class _Op {}
+
+class _Stroke extends _Op {
   final int index;
   final double diameter;
   final List<Offset> points;
@@ -53,10 +67,33 @@ class _Stroke {
   _Stroke(this.index, this.diameter, this.points);
 }
 
+class _TextItem extends _Op {
+  String text;
+  TextMask mask;
+  int index;
+  Offset center;
+  double scale;
+  double rotation;
+
+  _TextItem({
+    required this.text,
+    required this.index,
+    required this.center,
+    required this.scale,
+  })  : rotation = 0,
+        mask = rasterizeText(text);
+}
+
+/// In bitmap pixels. [size] is before rotation.
+typedef CanvasTextBounds = ({Offset center, Size size, double rotation});
+
 /// Holds bitmap drawing state for [DrawingCanvas].
 ///
-/// Strokes are kept locally so undo can replay them over [_base] (blank, or a
-/// loaded payload); only the flattened bitmap is ever sent.
+/// Strokes and text are kept locally so undo can replay them over [_base]
+/// (blank, or a loaded payload); only the flattened bitmap is ever sent.
+///
+/// New text stays selected (movable, recolorable) until [commitText] or the
+/// next stroke.
 ///
 /// The bitmap is portrait ([kBitmapWidth]×[kBitmapHeight]) by default and can
 /// switch to landscape via [setLandscape], which rotates existing content 90°
@@ -66,8 +103,13 @@ class DrawingCanvasController extends ChangeNotifier {
   int _height = kBitmapHeight;
   Uint8List _base = Uint8List(kBitmapWidth * kBitmapHeight);
   Uint8List _pixels = Uint8List(kBitmapWidth * kBitmapHeight);
-  final List<_Stroke> _strokes = [];
+  final List<_Op> _ops = [];
   _Stroke? _active;
+  _TextItem? _selected;
+
+  // Everything under the selected text, so dragging it doesn't replay
+  // every stroke.
+  Uint8List? _belowSelected;
   int _selectedIndex = 1;
   double _selectedDiameter = kBrushSizes[1].diameter;
   int _revision = 0;
@@ -79,8 +121,23 @@ class DrawingCanvasController extends ChangeNotifier {
   bool get isLandscape => _width > _height;
   Uint8List get pixels => _pixels;
   int get revision => _revision;
-  int get strokeCount => _strokes.length;
-  bool get canUndo => _strokes.isNotEmpty || _active != null;
+  int get strokeCount => _ops.whereType<_Stroke>().length;
+  int get textCount => _ops.whereType<_TextItem>().length;
+  bool get canUndo => _ops.isNotEmpty || _active != null;
+  bool get hasSelectedText => _selected != null;
+  String? get selectedText => _selected?.text;
+  double get selectedTextScale => _selected?.scale ?? 1;
+
+  CanvasTextBounds? get selectedTextBounds {
+    final t = _selected;
+    if (t == null) return null;
+    return (
+      center: t.center,
+      size: Size(t.mask.width * t.scale, t.mask.height * t.scale),
+      rotation: t.rotation,
+    );
+  }
+
   bool get isEraser => _selectedIndex == 0;
   double get selectedDiameter => _selectedDiameter;
   Color get selectedColor => Color(kBitmapPalette[_selectedIndex]);
@@ -98,16 +155,114 @@ class DrawingCanvasController extends ChangeNotifier {
     final i = kSketchInkPalette.indexWhere(
       (c) => c.toARGB32() == color.toARGB32(),
     );
-    if (i < 0 || _selectedIndex == i + 1) return;
+    if (i < 0) return;
+    _recolorSelected(i + 1);
+    if (_selectedIndex == i + 1) return;
     _selectedIndex = i + 1;
     _bumpAndNotify();
   }
 
+  /// With text selected this knocks it out in paper color.
   void selectEraser() {
+    _recolorSelected(0);
     if (_selectedIndex == 0) return;
     _selectedIndex = 0;
     _bumpAndNotify();
   }
+
+  void _recolorSelected(int index) {
+    final t = _selected;
+    if (t == null || t.index == index) return;
+    t.index = index;
+    _restampSelected();
+  }
+
+  void addText(String text) {
+    if (text.trim().isEmpty) return;
+    if (_active != null) endStroke();
+    commitText();
+    final mask = rasterizeText(text);
+    // Biggest whole scale up to 4 that fits comfortably.
+    final fit = math.min(
+      _width * 0.8 / mask.width,
+      _height * 0.3 / mask.height,
+    );
+    final item = _TextItem(
+      text: text,
+      index: _selectedIndex == 0 ? 1 : _selectedIndex,
+      center: Offset(_width / 2, _height / 2),
+      scale: fit.floorToDouble().clamp(kMinTextScale, 4.0),
+    );
+    _belowSelected = Uint8List.fromList(_pixels);
+    _ops.add(item);
+    _selected = item;
+    _restampSelected();
+  }
+
+  /// Empty text deletes it.
+  void editSelectedText(String text) {
+    final t = _selected;
+    if (t == null || t.text == text) return;
+    if (text.trim().isEmpty) {
+      _ops.remove(t);
+      _selected = null;
+      _rebuild();
+      return;
+    }
+    t.text = text;
+    t.mask = rasterizeText(text);
+    _restampSelected();
+  }
+
+  void transformSelectedText({
+    Offset? center,
+    double? scale,
+    double? rotation,
+  }) {
+    final t = _selected;
+    if (t == null) return;
+    if (center != null) {
+      t.center = Offset(
+        center.dx.clamp(0.0, _width.toDouble()),
+        center.dy.clamp(0.0, _height.toDouble()),
+      );
+    }
+    if (scale != null) {
+      var s = scale.clamp(kMinTextScale, kMaxTextScale);
+      if ((s - s.roundToDouble()).abs() < _scaleSnap) s = s.roundToDouble();
+      t.scale = s;
+    }
+    if (rotation != null) {
+      const quarter = math.pi / 2;
+      var r = rotation % (2 * math.pi);
+      final nearest = (r / quarter).roundToDouble() * quarter;
+      if ((r - nearest).abs() < _rotationSnap) r = nearest % (2 * math.pi);
+      t.rotation = r;
+    }
+    _restampSelected();
+  }
+
+  bool hitTestSelectedText(Offset bitmapPoint, {double slop = 8}) {
+    final b = selectedTextBounds;
+    if (b == null) return false;
+    final d = bitmapPoint - b.center;
+    final cos = math.cos(b.rotation);
+    final sin = math.sin(b.rotation);
+    final lx = d.dx * cos + d.dy * sin;
+    final ly = -d.dx * sin + d.dy * cos;
+    return lx.abs() <= b.size.width / 2 + slop &&
+        ly.abs() <= b.size.height / 2 + slop;
+  }
+
+  void commitText() {
+    if (_selected == null) return;
+    _selected = null;
+    _belowSelected = null;
+    _bumpAndNotify();
+  }
+
+  Offset toBitmap(Offset local, Size canvasSize) =>
+      _toBitmap(local, canvasSize);
 
   void selectDiameter(double diameter) {
     if (_selectedDiameter == diameter) return;
@@ -131,10 +286,16 @@ class DrawingCanvasController extends ChangeNotifier {
         ccw ? Offset(p.dy, w - p.dx) : Offset(h - p.dy, p.dx);
 
     _base = _rotatePixels(_base, w, h, ccw);
-    for (var i = 0; i < _strokes.length; i++) {
-      final s = _strokes[i];
-      _strokes[i] =
-          _Stroke(s.index, s.diameter, s.points.map(rotatePoint).toList());
+    for (var i = 0; i < _ops.length; i++) {
+      switch (_ops[i]) {
+        case _Stroke s:
+          _ops[i] =
+              _Stroke(s.index, s.diameter, s.points.map(rotatePoint).toList());
+        case _TextItem t:
+          t.center = rotatePoint(t.center);
+          t.rotation =
+              (t.rotation + (ccw ? -math.pi / 2 : math.pi / 2)) % (2 * math.pi);
+      }
     }
     final active = _active;
     if (active != null) {
@@ -166,6 +327,7 @@ class DrawingCanvasController extends ChangeNotifier {
 
   void startStroke(Offset localPosition, Size canvasSize) {
     if (canvasSize.width <= 0 || canvasSize.height <= 0) return;
+    commitText();
     final p = _toBitmap(localPosition, canvasSize);
     _active = _Stroke(_selectedIndex, _selectedDiameter, [p]);
     _stamp(_pixels, p, p, _selectedDiameter, _selectedIndex);
@@ -190,7 +352,7 @@ class DrawingCanvasController extends ChangeNotifier {
     final active = _active;
     _active = null;
     if (active != null) {
-      _strokes.add(active);
+      _ops.add(active);
       _bumpAndNotify();
     }
   }
@@ -206,14 +368,16 @@ class DrawingCanvasController extends ChangeNotifier {
       cancelActiveStroke();
       return;
     }
-    if (_strokes.isEmpty) return;
-    _strokes.removeLast();
+    if (_ops.isEmpty) return;
+    final last = _ops.removeLast();
+    if (identical(last, _selected)) _selected = null;
     _rebuild();
   }
 
   void clear() {
     _active = null;
-    _strokes.clear();
+    _ops.clear();
+    _selected = null;
     _base = Uint8List(_width * _height);
     _rebuild();
   }
@@ -234,7 +398,8 @@ class DrawingCanvasController extends ChangeNotifier {
       }
     }
     _active = null;
-    _strokes.clear();
+    _ops.clear();
+    _selected = null;
     _base = base;
     _rebuild();
   }
@@ -248,15 +413,52 @@ class DrawingCanvasController extends ChangeNotifier {
 
   void _rebuild() {
     final pixels = Uint8List.fromList(_base);
-    final strokes = [..._strokes, if (_active != null) _active!];
-    for (final s in strokes) {
-      for (var i = 0; i < s.points.length; i++) {
-        final from = s.points[i == 0 ? 0 : i - 1];
-        _stamp(pixels, from, s.points[i], s.diameter, s.index);
+    _belowSelected = null;
+    for (final op in [..._ops, if (_active != null) _active!]) {
+      if (identical(op, _selected)) {
+        _belowSelected = Uint8List.fromList(pixels);
       }
+      _apply(pixels, op);
     }
     _pixels = pixels;
     _bumpAndNotify();
+  }
+
+  void _restampSelected() {
+    final t = _selected;
+    final below = _belowSelected;
+    if (t == null || below == null || !identical(_ops.last, t)) {
+      _rebuild();
+      return;
+    }
+    final pixels = Uint8List.fromList(below);
+    _apply(pixels, t);
+    _pixels = pixels;
+    _bumpAndNotify();
+  }
+
+  void _apply(Uint8List pixels, _Op op) {
+    switch (op) {
+      case _Stroke s:
+        for (var i = 0; i < s.points.length; i++) {
+          final from = s.points[i == 0 ? 0 : i - 1];
+          _stamp(pixels, from, s.points[i], s.diameter, s.index);
+        }
+      case _TextItem t:
+        stampMask(
+          pixels,
+          _width,
+          _height,
+          mask: t.mask.bits,
+          maskWidth: t.mask.width,
+          maskHeight: t.mask.height,
+          cx: t.center.dx,
+          cy: t.center.dy,
+          scale: t.scale,
+          rotation: t.rotation,
+          index: t.index,
+        );
+    }
   }
 
   void _bumpAndNotify() {
@@ -343,6 +545,71 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   int? _activePointerId;
   bool _guideDismissed = false;
 
+  // Selected text's transform when the current scale gesture began.
+  // Reset whenever the finger count changes, otherwise the text jumps.
+  double _gestureStartScale = 1;
+  double _gestureStartRotation = 0;
+  double _gestureBaseScale = 1;
+  double _gestureBaseRotation = 0;
+  int _gesturePointers = 0;
+
+  void _rebaseline(ScaleUpdateDetails? d) {
+    final b = widget.controller.selectedTextBounds;
+    if (b == null) return;
+    _gestureStartScale = widget.controller.selectedTextScale;
+    _gestureStartRotation = b.rotation;
+    _gestureBaseScale = d?.scale ?? 1;
+    _gestureBaseRotation = d?.rotation ?? 0;
+    _gesturePointers = d?.pointerCount ?? 0;
+  }
+
+  bool _editingText = false;
+
+  Future<void> _editSelectedText() async {
+    final controller = widget.controller;
+    final current = controller.selectedText;
+    if (current == null || _editingText) return;
+    _editingText = true;
+    final next = await showCanvasTextDialog(context, initial: current);
+    _editingText = false;
+    if (next != null && mounted) controller.editSelectedText(next);
+  }
+
+  // Tap inside to edit, tap outside to place.
+  Widget _buildTextGestures(Size size, Widget child) {
+    final controller = widget.controller;
+    final toBitmap = controller.width / size.width;
+    return GestureDetector(
+      key: const Key('sketch_text_gestures'),
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (d) {
+        final p = controller.toBitmap(d.localPosition, size);
+        if (controller.hitTestSelectedText(p)) {
+          _editSelectedText();
+        } else {
+          controller.commitText();
+        }
+      },
+      onScaleStart: (_) => _rebaseline(null),
+      onScaleUpdate: (d) {
+        final b = controller.selectedTextBounds;
+        if (b == null) return;
+        if (d.pointerCount != _gesturePointers) _rebaseline(d);
+        final pinching = d.pointerCount > 1 && _gestureBaseScale > 0;
+        controller.transformSelectedText(
+          center: b.center + d.focalPointDelta * toBitmap,
+          scale: pinching
+              ? _gestureStartScale * d.scale / _gestureBaseScale
+              : null,
+          rotation: pinching
+              ? _gestureStartRotation + d.rotation - _gestureBaseRotation
+              : null,
+        );
+      },
+      child: child,
+    );
+  }
+
   bool get _guideVisible =>
       widget.showDrawHereGuide &&
       !_guideDismissed &&
@@ -377,6 +644,60 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
         Widget buildSurface() => LayoutBuilder(
               builder: (context, constraints) {
                 final size = Size(constraints.maxWidth, constraints.maxHeight);
+                final surface = RepaintBoundary(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CustomPaint(
+                        painter: BitmapPainter(
+                          pixels: controller.pixels,
+                          width: controller.width,
+                          height: controller.height,
+                          palette: kBitmapPalette,
+                          revision: controller.revision,
+                        ),
+                      ),
+                      if (_guideVisible)
+                        IgnorePointer(
+                          child: Center(
+                            child: SizedBox(
+                              // Canvas px -> screen px, same as the bitmap.
+                              width: kDrawHereGuideWidth *
+                                  size.width /
+                                  controller.width,
+                              height: kDrawHereGuideHeight *
+                                  size.height /
+                                  controller.height,
+                              child: Opacity(
+                                key: const Key('draw_here_guide'),
+                                opacity: 0.25,
+                                child: Image.asset(
+                                  kDrawHereGuideAsset,
+                                  fit: BoxFit.fill,
+                                  filterQuality: FilterQuality.none,
+                                  isAntiAlias: false,
+                                  excludeFromSemantics: true,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      if (controller.selectedTextBounds case final bounds?)
+                        IgnorePointer(
+                          child: CustomPaint(
+                            key: const Key('sketch_text_selection'),
+                            painter: _TextSelectionPainter(
+                              bounds: bounds,
+                              scale: size.width / controller.width,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+                if (controller.hasSelectedText) {
+                  return _buildTextGestures(size, surface);
+                }
                 return Listener(
                   key: const Key('sketch_canvas_surface'),
                   behavior: HitTestBehavior.opaque,
@@ -400,47 +721,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                     _activePointerId = null;
                     controller.cancelActiveStroke();
                   },
-                  child: RepaintBoundary(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        CustomPaint(
-                          painter: BitmapPainter(
-                            pixels: controller.pixels,
-                            width: controller.width,
-                            height: controller.height,
-                            palette: kBitmapPalette,
-                            revision: controller.revision,
-                          ),
-                        ),
-                        if (_guideVisible)
-                          IgnorePointer(
-                            child: Center(
-                              child: SizedBox(
-                                // Canvas px -> screen px, same as the bitmap.
-                                width: kDrawHereGuideWidth *
-                                    size.width /
-                                    controller.width,
-                                height: kDrawHereGuideHeight *
-                                    size.height /
-                                    controller.height,
-                                child: Opacity(
-                                  key: const Key('draw_here_guide'),
-                                  opacity: 0.25,
-                                  child: Image.asset(
-                                    kDrawHereGuideAsset,
-                                    fit: BoxFit.fill,
-                                    filterQuality: FilterQuality.none,
-                                    isAntiAlias: false,
-                                    excludeFromSemantics: true,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          )
-                      ],
-                    ),
-                  ),
+                  child: surface,
                 );
               },
             );
@@ -533,10 +814,30 @@ class _ToolbarStrip extends StatelessWidget {
                     ),
                     SizedBox(width: px(2)),
                   ],
+                  SizedBox(width: px(1)),
+                  if (controller.hasSelectedText)
+                    PixelButton(
+                      key: const Key('canvas_text_done_button'),
+                      color: PixelPalette.accent,
+                      onPressed: controller.commitText,
+                      child: Text(
+                        'DONE',
+                        style:
+                            PixelText.label.copyWith(color: PixelPalette.paper),
+                      ),
+                    )
+                  else
+                    PixelButton(
+                      key: const Key('canvas_text_button'),
+                      onPressed: () =>
+                          promptAndAddCanvasText(context, controller),
+                      child: const Text('TEXT'),
+                    ),
                 ],
               ),
             ),
           ),
+          SizedBox(width: px(2)),
           SizedBox(width: px(2)),
           PixelButton(
             key: const Key('canvas_undo_button'),
@@ -700,4 +1001,46 @@ class BitmapPainter extends CustomPainter {
       !identical(oldDelegate.pixels, pixels) ||
       oldDelegate.targetRect != targetRect ||
       oldDelegate.paintPaper != paintPaper;
+}
+
+class _TextSelectionPainter extends CustomPainter {
+  final CanvasTextBounds bounds;
+
+  // Screen pixels per bitmap pixel.
+  final double scale;
+
+  const _TextSelectionPainter({required this.bounds, required this.scale});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const pad = 4.0; // surface px
+    const dash = 6.0;
+    final w = bounds.size.width * scale + pad * 2;
+    final h = bounds.size.height * scale + pad * 2;
+    canvas.save();
+    canvas.translate(bounds.center.dx * scale, bounds.center.dy * scale);
+    canvas.rotate(bounds.rotation);
+    final rect = Rect.fromCenter(center: Offset.zero, width: w, height: h);
+    final paint = Paint()
+      ..color = PixelPalette.accent
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke;
+    void dashed(Offset a, Offset b) {
+      final len = (b - a).distance;
+      final dir = (b - a) / len;
+      for (var t = 0.0; t < len; t += dash * 2) {
+        canvas.drawLine(a + dir * t, a + dir * math.min(t + dash, len), paint);
+      }
+    }
+
+    dashed(rect.topLeft, rect.topRight);
+    dashed(rect.topRight, rect.bottomRight);
+    dashed(rect.bottomRight, rect.bottomLeft);
+    dashed(rect.bottomLeft, rect.topLeft);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _TextSelectionPainter old) =>
+      old.bounds != bounds || old.scale != scale;
 }

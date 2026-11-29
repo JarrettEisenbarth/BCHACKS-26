@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../messenger_scope.dart';
 import '../messenger_session.dart';
 import '../widgets/address_book_tab.dart';
+import '../widgets/canvas_text_dialog.dart';
 import '../widgets/drawing_canvas.dart';
 import '../widgets/inbox_tab.dart';
 import '../widgets/mesh_tab.dart';
@@ -182,6 +183,16 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
           controller: ctrl.canvas,
           onPressed: () => _togglePanel('palette'),
         ),
+        if (ctrl.canvas.hasSelectedText)
+          PixelButton(
+            key: const Key('pixel_text_done'),
+            color: PixelPalette.accent,
+            onPressed: ctrl.canvas.commitText,
+            child: Text(
+              'DONE',
+              style: PixelText.label.copyWith(color: PixelPalette.paper),
+            ),
+          ),
         PixelButton(
           key: const Key('pixel_undo'),
           onPressed: ctrl.canvas.canUndo ? ctrl.canvas.undo : null,
@@ -291,7 +302,13 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                       shadow: 0,
                       padding: const EdgeInsets.all(8),
                       child: SingleChildScrollView(
-                        child: PixelPaletteContent(controller: ctrl.canvas),
+                        child: PixelPaletteContent(
+                          controller: ctrl.canvas,
+                          onTextTool: () {
+                            _togglePanel(null);
+                            promptAndAddCanvasText(context, ctrl.canvas);
+                          },
+                        ),
                       ),
                     ),
                   ),
