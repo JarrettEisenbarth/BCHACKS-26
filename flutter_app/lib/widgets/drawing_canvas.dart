@@ -48,7 +48,13 @@ class _Stroke {
 ///
 /// Strokes are kept locally so undo can replay them over [_base] (blank, or a
 /// loaded payload); only the flattened bitmap is ever sent.
+///
+/// The bitmap is portrait ([kBitmapWidth]×[kBitmapHeight]) by default and can
+/// switch to landscape via [setLandscape], which rotates existing content 90°
+/// so it stays put relative to the physical screen.
 class DrawingCanvasController extends ChangeNotifier {
+  int _width = kBitmapWidth;
+  int _height = kBitmapHeight;
   Uint8List _base = Uint8List(kBitmapWidth * kBitmapHeight);
   Uint8List _pixels = Uint8List(kBitmapWidth * kBitmapHeight);
   final List<_Stroke> _strokes = [];
@@ -59,6 +65,9 @@ class DrawingCanvasController extends ChangeNotifier {
   int _contentRevision = -1;
   bool _hasContent = false;
 
+  int get width => _width;
+  int get height => _height;
+  bool get isLandscape => _width > _height;
   Uint8List get pixels => _pixels;
   int get revision => _revision;
   int get strokeCount => _strokes.length;
@@ -95,6 +104,55 @@ class DrawingCanvasController extends ChangeNotifier {
     if (_selectedDiameter == diameter) return;
     _selectedDiameter = diameter;
     _bumpAndNotify();
+  }
+
+  /// Switches between portrait and landscape bitmaps, rotating the drawing,
+  /// its undo history, and any in-progress stroke.
+  ///
+  /// Portrait → landscape turns content 90° counter-clockwise (content stays
+  /// glued to the glass when the device is turned counter-clockwise, Android's
+  /// usual "landscape"); landscape → portrait is the exact inverse, so
+  /// round-trips are lossless.
+  void setLandscape(bool landscape) {
+    if (landscape == isLandscape) return;
+    final ccw = landscape;
+    final w = _width;
+    final h = _height;
+    Offset rotatePoint(Offset p) =>
+        ccw ? Offset(p.dy, w - p.dx) : Offset(h - p.dy, p.dx);
+
+    _base = _rotatePixels(_base, w, h, ccw);
+    for (var i = 0; i < _strokes.length; i++) {
+      final s = _strokes[i];
+      _strokes[i] =
+          _Stroke(s.index, s.diameter, s.points.map(rotatePoint).toList());
+    }
+    final active = _active;
+    if (active != null) {
+      _active = _Stroke(active.index, active.diameter,
+          active.points.map(rotatePoint).toList());
+    }
+    _width = h;
+    _height = w;
+    _rebuild();
+  }
+
+  static Uint8List _rotatePixels(Uint8List src, int w, int h, bool ccw) {
+    final out = Uint8List(src.length);
+    for (var y = 0; y < h; y++) {
+      final row = y * w;
+      for (var x = 0; x < w; x++) {
+        final v = src[row + x];
+        if (v == 0) continue;
+        // New image is h wide, w tall.
+        if (ccw) {
+          out[(w - 1 - x) * h + y] = v;
+        } else {
+          out[x * h + (h - 1 - y)] = v;
+        }
+      }
+    }
+    return out;
   }
 
   void startStroke(Offset localPosition, Size canvasSize) {
@@ -147,7 +205,7 @@ class DrawingCanvasController extends ChangeNotifier {
   void clear() {
     _active = null;
     _strokes.clear();
-    _base = Uint8List(kBitmapWidth * kBitmapHeight);
+    _base = Uint8List(_width * _height);
     _rebuild();
   }
 
@@ -158,13 +216,12 @@ class DrawingCanvasController extends ChangeNotifier {
     final remap = [
       for (final argb in payload.palette) _nearestPaletteIndex(argb),
     ];
-    final base = Uint8List(kBitmapWidth * kBitmapHeight);
-    for (var y = 0; y < kBitmapHeight; y++) {
-      final sy = y * payload.height ~/ kBitmapHeight;
-      for (var x = 0; x < kBitmapWidth; x++) {
-        final sx = x * payload.width ~/ kBitmapWidth;
-        base[y * kBitmapWidth + x] =
-            remap[payload.pixels[sy * payload.width + sx]];
+    final base = Uint8List(_width * _height);
+    for (var y = 0; y < _height; y++) {
+      final sy = y * payload.height ~/ _height;
+      for (var x = 0; x < _width; x++) {
+        final sx = x * payload.width ~/ _width;
+        base[y * _width + x] = remap[payload.pixels[sy * payload.width + sx]];
       }
     }
     _active = null;
@@ -174,15 +231,16 @@ class DrawingCanvasController extends ChangeNotifier {
   }
 
   DrawingPayload toPayload() => DrawingPayload(
-        width: kBitmapWidth,
-        height: kBitmapHeight,
+        width: _width,
+        height: _height,
         palette: kBitmapPalette,
         pixels: Uint8List.fromList(_pixels),
       );
 
   void _rebuild() {
     final pixels = Uint8List.fromList(_base);
-    for (final s in _strokes) {
+    final strokes = [..._strokes, if (_active != null) _active!];
+    for (final s in strokes) {
       for (var i = 0; i < s.points.length; i++) {
         final from = s.points[i == 0 ? 0 : i - 1];
         _stamp(pixels, from, s.points[i], s.diameter, s.index);
@@ -197,7 +255,7 @@ class DrawingCanvasController extends ChangeNotifier {
     notifyListeners();
   }
 
-  static void _stamp(
+  void _stamp(
     Uint8List pixels,
     Offset from,
     Offset to,
@@ -206,8 +264,8 @@ class DrawingCanvasController extends ChangeNotifier {
   ) =>
       stampSegment(
         pixels,
-        kBitmapWidth,
-        kBitmapHeight,
+        _width,
+        _height,
         x0: from.dx,
         y0: from.dy,
         x1: to.dx,
@@ -216,10 +274,9 @@ class DrawingCanvasController extends ChangeNotifier {
         index: index,
       );
 
-  static Offset _toBitmap(Offset local, Size size) => Offset(
-        (local.dx / size.width * kBitmapWidth).clamp(0.0, kBitmapWidth - 0.001),
-        (local.dy / size.height * kBitmapHeight)
-            .clamp(0.0, kBitmapHeight - 0.001),
+  Offset _toBitmap(Offset local, Size size) => Offset(
+        (local.dx / size.width * _width).clamp(0.0, _width - 0.001),
+        (local.dy / size.height * _height).clamp(0.0, _height - 0.001),
       );
 
   static int _nearestPaletteIndex(int argb) {
@@ -240,14 +297,28 @@ class DrawingCanvasController extends ChangeNotifier {
   }
 }
 
-/// Mobile-first touch drawing pad: fixed 9:16 bitmap with single-pointer
+/// Mobile-first touch drawing pad: palette-indexed bitmap with single-pointer
 /// tracking, ink swatches, eraser, brush sizes, undo, and clear.
 class DrawingCanvas extends StatefulWidget {
   final DrawingCanvasController controller;
 
+  /// Switch the bitmap to landscape when the available area is wider than
+  /// tall (rotating any drawing with it), so the canvas always fills the
+  /// largest fit. Off by default: the Draw tab stays portrait.
+  final bool adaptiveOrientation;
+
+  /// Show the built-in tool strip under the canvas.
+  final bool showToolbar;
+
+  /// Edge-to-edge sheet with no rounded frame (for full-screen layouts).
+  final bool fullBleed;
+
   const DrawingCanvas({
     super.key,
     required this.controller,
+    this.adaptiveOrientation = false,
+    this.showToolbar = true,
+    this.fullBleed = false,
   });
 
   @override
@@ -257,97 +328,123 @@ class DrawingCanvas extends StatefulWidget {
 class _DrawingCanvasState extends State<DrawingCanvas> {
   int? _activePointerId;
 
+  void _syncOrientation(BoxConstraints area) {
+    if (!widget.adaptiveOrientation ||
+        !area.hasBoundedWidth ||
+        !area.hasBoundedHeight) {
+      return;
+    }
+    final landscape = area.maxWidth > area.maxHeight;
+    if (landscape == widget.controller.isLandscape) return;
+    // Can't notify listeners mid-build; flip right after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // Commit any stroke in progress; the finger's mapping is about to change.
+      if (_activePointerId != null) {
+        _activePointerId = null;
+        widget.controller.endStroke();
+      }
+      widget.controller.setLandscape(landscape);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
+        final sheet = AspectRatio(
+          aspectRatio: controller.width / controller.height,
+          child: Container(
+            decoration: widget.fullBleed
+                ? const BoxDecoration(color: kPaperColor)
+                : BoxDecoration(
+                    color: kPaperColor,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: const Color(0xFFCBD5E1),
+                      width: 1.5,
+                    ),
+                  ),
+            clipBehavior: widget.fullBleed ? Clip.hardEdge : Clip.antiAlias,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final size = Size(constraints.maxWidth, constraints.maxHeight);
+                return Listener(
+                  key: const Key('sketch_canvas_surface'),
+                  behavior: HitTestBehavior.opaque,
+                  onPointerDown: (event) {
+                    if (_activePointerId != null) return;
+                    _activePointerId = event.pointer;
+                    controller.startStroke(event.localPosition, size);
+                  },
+                  onPointerMove: (event) {
+                    if (event.pointer != _activePointerId) return;
+                    controller.appendPoint(event.localPosition, size);
+                  },
+                  onPointerUp: (event) {
+                    if (event.pointer != _activePointerId) return;
+                    _activePointerId = null;
+                    controller.endStroke();
+                  },
+                  onPointerCancel: (event) {
+                    if (event.pointer != _activePointerId) return;
+                    _activePointerId = null;
+                    controller.cancelActiveStroke();
+                  },
+                  child: RepaintBoundary(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        CustomPaint(
+                          painter: BitmapPainter(
+                            pixels: controller.pixels,
+                            width: controller.width,
+                            height: controller.height,
+                            palette: kBitmapPalette,
+                            revision: controller.revision,
+                          ),
+                        ),
+                        if (!controller.hasContent)
+                          IgnorePointer(
+                            child: Center(
+                              child: Text(
+                                'Draw with your finger',
+                                style: TextStyle(
+                                  color: const Color(0xFF64748B)
+                                      .withValues(alpha: 0.75),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w500,
+                                  letterSpacing: 0.1,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(
-              child: Center(
-                child: AspectRatio(
-                  aspectRatio: kBitmapWidth / kBitmapHeight,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: kPaperColor,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: const Color(0xFFCBD5E1),
-                        width: 1.5,
-                      ),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final size = Size(
-                          constraints.maxWidth,
-                          constraints.maxHeight,
-                        );
-                        return Listener(
-                          key: const Key('sketch_canvas_surface'),
-                          behavior: HitTestBehavior.opaque,
-                          onPointerDown: (event) {
-                            if (_activePointerId != null) return;
-                            _activePointerId = event.pointer;
-                            controller.startStroke(event.localPosition, size);
-                          },
-                          onPointerMove: (event) {
-                            if (event.pointer != _activePointerId) return;
-                            controller.appendPoint(event.localPosition, size);
-                          },
-                          onPointerUp: (event) {
-                            if (event.pointer != _activePointerId) return;
-                            _activePointerId = null;
-                            controller.endStroke();
-                          },
-                          onPointerCancel: (event) {
-                            if (event.pointer != _activePointerId) return;
-                            _activePointerId = null;
-                            controller.cancelActiveStroke();
-                          },
-                          child: RepaintBoundary(
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                CustomPaint(
-                                  painter: BitmapPainter(
-                                    pixels: controller.pixels,
-                                    width: kBitmapWidth,
-                                    height: kBitmapHeight,
-                                    palette: kBitmapPalette,
-                                    revision: controller.revision,
-                                  ),
-                                ),
-                                if (!controller.hasContent)
-                                  IgnorePointer(
-                                    child: Center(
-                                      child: Text(
-                                        'Draw with your finger',
-                                        style: TextStyle(
-                                          color: const Color(0xFF64748B)
-                                              .withValues(alpha: 0.75),
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w500,
-                                          letterSpacing: 0.1,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
+              child: LayoutBuilder(
+                builder: (context, area) {
+                  _syncOrientation(area);
+                  return Center(child: sheet);
+                },
               ),
             ),
-            const SizedBox(height: 10),
-            _ToolbarStrip(controller: controller),
+            if (widget.showToolbar) ...[
+              const SizedBox(height: 10),
+              _ToolbarStrip(controller: controller),
+            ],
           ],
         );
       },
