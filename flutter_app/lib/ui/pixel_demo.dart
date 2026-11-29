@@ -161,6 +161,7 @@ class _PixelDemoScreenState extends State<PixelDemoScreen> {
             adaptiveOrientation: true,
             showToolbar: false,
             fullBleed: true,
+            showDrawHereGuide: true,
           ),
         ),
 

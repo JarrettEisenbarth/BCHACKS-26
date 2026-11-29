@@ -11,6 +11,7 @@ import 'package:flutter_quickstart/mesh_peer_resolver.dart';
 import 'package:flutter_quickstart/message.dart';
 import 'package:flutter_quickstart/ui/pixel_app.dart';
 import 'package:flutter_quickstart/user.dart';
+import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
 
 import 'widget_test.dart' show FakeMessengerSession, sampleSketch;
 
@@ -77,7 +78,12 @@ void main() {
 
         await tester.tap(find.byKey(const Key('pixel_edit_unicast')));
         await tester.pumpAndSettle();
-        expect(find.text('Draw with your finger'), findsNothing);
+        expect(
+            tester
+                .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+                .controller
+                .hasContent,
+            isTrue);
 
         await tester.tap(find.byKey(const Key('pixel_recipient_button')));
         await tester.pumpAndSettle();

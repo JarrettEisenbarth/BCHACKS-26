@@ -342,7 +342,6 @@ void main() {
         ),
       );
 
-      expect(find.text('Draw with your finger'), findsOneWidget);
       expect(controller.hasContent, isFalse);
 
       await tester.drag(
@@ -352,7 +351,6 @@ void main() {
       await tester.pump();
 
       expect(controller.strokeCount, 1);
-      expect(find.text('Draw with your finger'), findsNothing);
 
       await tester.tap(find.byKey(const Key('ink_swatch_2')));
       await tester.pump();
@@ -371,7 +369,6 @@ void main() {
       await tester.pump();
       expect(controller.strokeCount, 0);
       expect(controller.hasContent, isFalse);
-      expect(find.text('Draw with your finger'), findsOneWidget);
     });
   });
 
@@ -651,7 +648,12 @@ void main() {
         // 6. Edit loads the bitmap onto canvas; Clear stops broadcasting and clears Inbox card.
         await tester.tap(find.byKey(const Key('edit_active_unicast_button')));
         await tester.pumpAndSettle();
-        expect(find.text('Draw with your finger'), findsNothing);
+        expect(
+            tester
+                .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+                .controller
+                .hasContent,
+            isTrue);
 
         await tester.tap(find.byKey(const Key('clear_active_unicast_button')));
         await tester.pumpAndSettle();

@@ -112,7 +112,57 @@ void main() {
       final landscape = tester.getSize(surface);
       expect(landscape.width, greaterThan(landscape.height));
       expect(landscape.height, closeTo(400, 0.5)); // edge to edge
-      expect(find.text('Draw with your finger'), findsNothing);
+      expect(
+          tester
+              .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+              .controller
+              .hasContent,
+          isTrue);
+    });
+  });
+
+  group('Draw-here guide', () {
+    testWidgets('shows at canvas-pixel scale and vanishes on first touch',
+        (tester) async {
+      final c = DrawingCanvasController();
+      addTearDown(c.dispose);
+      // 720x1280 surface = exactly 2 screen px per canvas px.
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(720, 1280);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: SizedBox(
+            width: 720,
+            height: 1280,
+            child: DrawingCanvas(
+              controller: c,
+              showToolbar: false,
+              fullBleed: true,
+              showDrawHereGuide: true,
+            ),
+          ),
+        ),
+      ));
+      final guide = find.byKey(const Key('draw_here_guide'));
+      expect(guide, findsOneWidget);
+      expect(tester.getSize(guide),
+          const Size(kDrawHereGuideWidth * 2.0, kDrawHereGuideHeight * 2.0));
+      expect(tester.getCenter(guide),
+          tester.getCenter(find.byType(DrawingCanvas)));
+
+      final gesture = await tester.startGesture(
+          tester.getCenter(find.byKey(const Key('sketch_canvas_surface'))));
+      await tester.pump();
+      expect(guide, findsNothing);
+      await gesture.up();
+      await tester.pump();
+
+      // Stays gone even after clearing.
+      c.clear();
+      await tester.pump();
+      expect(guide, findsNothing);
     });
   });
 }
