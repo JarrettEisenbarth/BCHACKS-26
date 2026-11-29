@@ -1,16 +1,16 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../active_unicast_store.dart';
 import '../address_book_store.dart';
 import '../messenger_session.dart';
+import '../ui/pixel_box.dart';
+import '../ui/pixel_theme.dart';
 import 'drawing_canvas.dart';
 import 'drawing_preview.dart';
 import 'recipient_selector.dart';
 
-/// Draw tab: recipient picker, send button, active unicast banner, and canvas.
-///
-/// Stateless: canvas controller, selection, and sending state are owned by
-/// the shell so they survive tab switches.
+/// Pixel-styled Draw tab: recipient picker, send button, active unicast banner,
+/// and bitmap drawing canvas.
 class DrawTab extends StatelessWidget {
   final MessengerSession session;
   final DrawingCanvasController canvasController;
@@ -33,11 +33,12 @@ class DrawTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
     final activeRecipient = selectedRecipient;
     final activeUnicast = session.activeUnicast;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+      padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(4)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -54,7 +55,7 @@ class DrawTab extends StatelessWidget {
                   onChanged: onRecipientChanged,
                 ),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: px(3)),
               _SendButton(
                 canvasController: canvasController,
                 isSending: isSending,
@@ -65,7 +66,7 @@ class DrawTab extends StatelessWidget {
             ],
           ),
           if (activeRecipient == null && activeUnicast != null) ...[
-            const SizedBox(height: 8),
+            SizedBox(height: px(3)),
             _ActiveUnicastBanner(
               activeUnicast: activeUnicast,
               onLoadIntoCanvas: () {
@@ -81,7 +82,7 @@ class DrawTab extends StatelessWidget {
               },
             ),
           ],
-          const SizedBox(height: 10),
+          SizedBox(height: px(3)),
           Expanded(
             child: DrawingCanvas(controller: canvasController),
           ),
@@ -119,43 +120,14 @@ class _SendButton extends StatelessWidget {
                 : hasActiveUnicast
                     ? 'Replace'
                     : 'Send';
-        return SizedBox(
-          height: 40,
-          child: FilledButton.icon(
-            key: const Key('send_sketch_button'),
-            onPressed: canSend ? onSend : null,
-            style: FilledButton.styleFrom(
-              backgroundColor:
-                  isDirect ? const Color(0xFF059669) : const Color(0xFF1D4ED8),
-              disabledBackgroundColor: const Color(0xFFCBD5E1),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-            icon: isSending
-                ? const SizedBox(
-                    width: 15,
-                    height: 15,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : Icon(
-                    isDirect
-                        ? Icons.lock_rounded
-                        : hasActiveUnicast
-                            ? Icons.published_with_changes_rounded
-                            : Icons.wifi_tethering_rounded,
-                    size: 16,
-                  ),
-            label: Text(
-              buttonLabel,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
+        return PixelButton(
+          key: const Key('send_sketch_button'),
+          color: isDirect ? PixelPalette.success : PixelPalette.accent,
+          onPressed: canSend ? onSend : null,
+          child: Text(
+            buttonLabel,
+            style: PixelText.label.copyWith(
+              color: canSend ? PixelPalette.paper : PixelPalette.muted,
             ),
           ),
         );
@@ -177,87 +149,60 @@ class _ActiveUnicastBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
     final delivered = activeUnicast.deliveredCount;
     final peerNoun = delivered == 1 ? 'peer' : 'peers';
     final statusText = delivered == 0
         ? 'Waiting for new peers in mesh range'
-        : 'Sent to $delivered $peerNoun · auto-broadcasts to new peers';
+        : 'Sent to $delivered $peerNoun · auto-broadcasts';
 
-    return Material(
+    return PixelBox(
       key: const Key('active_unicast_banner'),
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(
-          color: const Color(0xFF1D4ED8).withValues(alpha: 0.30),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 40,
-              height: 40,
-              child: DrawingPreview(
-                rawDrawing: activeUnicast.drawing,
-                borderRadius: 8,
-              ),
+      shadow: 1,
+      borderColor: PixelPalette.accent,
+      padding: const EdgeInsets.all(4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 38,
+            height: 38,
+            child: DrawingPreview(rawDrawing: activeUnicast.drawing),
+          ),
+          SizedBox(width: px(3)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ACTIVE MAIN UNICAST',
+                  style: PixelText.label.copyWith(color: PixelPalette.accent),
+                ),
+                Text(
+                  statusText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PixelText.caption,
+                ),
+              ],
             ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Active main unicast',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1D4ED8),
-                    ),
-                  ),
-                  Text(
-                    statusText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: Color(0xFF475569),
-                    ),
-                  ),
-                ],
-              ),
+          ),
+          SizedBox(width: px(2)),
+          PixelButton(
+            key: const Key('edit_active_unicast_button'),
+            onPressed: onLoadIntoCanvas,
+            child: const Text('EDIT'),
+          ),
+          SizedBox(width: px(2)),
+          PixelButton(
+            key: const Key('clear_active_unicast_button'),
+            color: PixelPalette.danger,
+            onPressed: onClear,
+            child: Text(
+              'X',
+              style: PixelText.label.copyWith(color: PixelPalette.paper),
             ),
-            IconButton(
-              key: const Key('edit_active_unicast_button'),
-              tooltip: 'Load onto canvas to edit',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              padding: EdgeInsets.zero,
-              onPressed: onLoadIntoCanvas,
-              icon: const Icon(
-                Icons.edit_outlined,
-                size: 18,
-                color: Color(0xFF1D4ED8),
-              ),
-            ),
-            IconButton(
-              key: const Key('clear_active_unicast_button'),
-              tooltip: 'Stop broadcasting unicast',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-              padding: EdgeInsets.zero,
-              onPressed: onClear,
-              icon: const Icon(
-                Icons.close_rounded,
-                size: 18,
-                color: Color(0xFFE11D48),
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

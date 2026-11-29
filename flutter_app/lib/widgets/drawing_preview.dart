@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../drawing_model.dart';
+import '../ui/pixel_box.dart';
+import '../ui/pixel_theme.dart';
 import 'drawing_canvas.dart';
 
-/// Read-only renderer for a synced `Message.drawing` bitmap payload.
+/// Read-only pixel-art renderer for a synced `Message.drawing` bitmap payload.
 ///
 /// Preserves the sender's aspect ratio inside any thumbnail card or
 /// full-screen modal and degrades cleanly if [rawDrawing] is not a bitmap.
@@ -14,31 +16,26 @@ class DrawingPreview extends StatelessWidget {
   const DrawingPreview({
     super.key,
     required this.rawDrawing,
-    this.borderRadius = 12,
+    this.borderRadius = 0,
   });
 
   @override
   Widget build(BuildContext context) {
     final payload = DrawingPayload.tryParse(rawDrawing);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: const Color(0xFFEEF2F6),
-        borderRadius: BorderRadius.circular(borderRadius),
-        border: Border.all(color: const Color(0xFFCBD5E1)),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return PixelBox(
+      shadow: 0,
+      cornerSteps: 0,
+      color: PixelPalette.surface,
+      padding: EdgeInsets.zero,
       child: payload == null
           ? const Center(
               child: Padding(
-                padding: EdgeInsets.all(12),
+                padding: EdgeInsets.all(6),
                 child: Text(
                   'Unsupported drawing',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Color(0xFF334155),
-                    fontSize: 13,
-                  ),
+                  style: PixelText.caption,
                 ),
               ),
             )

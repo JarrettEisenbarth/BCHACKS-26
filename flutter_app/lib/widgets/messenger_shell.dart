@@ -4,15 +4,14 @@ import '../address_book_store.dart';
 import '../drawing_model.dart';
 import '../message.dart';
 import '../messenger_session.dart';
+import '../ui/pixel_box.dart';
+import '../ui/pixel_theme.dart';
 import 'draw_tab.dart';
 import 'drawing_canvas.dart';
 import 'inbox_tab.dart';
 import 'mesh_tab.dart';
 
-/// Mobile three-tab shell: Draw, Inbox, and Mesh/Address Book.
-///
-/// Owns cross-tab UI state (selected tab, recipient, open chat, dismissed
-/// messages, canvas) and the actions that touch more than one tab.
+/// Pixel-styled three-tab shell: Draw, Inbox, and Mesh/Address Book.
 class MeshMessengerShell extends StatefulWidget {
   final MessengerSession session;
 
@@ -71,7 +70,11 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
       ..removeCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          content: Text(text),
+          backgroundColor: PixelPalette.ink,
+          content: Text(
+            text,
+            style: PixelText.body.copyWith(color: PixelPalette.paper),
+          ),
           duration: duration,
         ),
       );
@@ -160,31 +163,8 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
   }
 
   Future<void> _confirmResetIdentity() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Reset local identity?'),
-        content: const Text(
-          'Generates a new User ID and X25519 key pair and clears your local Address Book.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            key: const Key('confirm_reset_identity_button'),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFFE11D48),
-            ),
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Reset'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed != true) return;
+    final confirmed = await showPixelResetIdentityDialog(context);
+    if (!confirmed) return;
     await widget.session.resetIdentityAndAddressBook();
     if (!mounted) return;
     setState(() {
@@ -199,11 +179,13 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
     return ListenableBuilder(
       listenable: widget.session,
       builder: (context, _) {
         final session = widget.session;
         final unread = _unreadCount(session.messages, session.localUser.id);
+        final peers = session.nearbyPeers.length;
 
         if (_selectedRecipientId != null &&
             session.getContact(_selectedRecipientId!) == null) {
@@ -211,95 +193,176 @@ class _MeshMessengerShellState extends State<MeshMessengerShell> {
         }
 
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('Mesh Sketch'),
-            actions: [
-              Padding(
-                padding: const EdgeInsets.only(right: 14),
-                child: _SyncStatusPill(isActive: session.isSyncActive),
-              ),
-            ],
-          ),
+          backgroundColor: PixelPalette.surface,
           body: SafeArea(
-            child: IndexedStack(
-              index: _selectedTab,
-              children: [
-                DrawTab(
-                  session: session,
-                  canvasController: _canvasController,
-                  selectedRecipient: _selectedRecipient,
-                  isSending: _isSending,
-                  onRecipientChanged: (contact) =>
-                      setState(() => _selectedRecipientId = contact?.userId),
-                  onSend: _sendCurrentSketch,
-                  showSnack: _showSnack,
-                ),
-                InboxTab(
-                  session: session,
-                  dismissedIds: _dismissedIds,
-                  dismissedBatchIds: _dismissedBatchIds,
-                  isActiveTab: _selectedTab == 1,
-                  activeChatPeerId: _openChatPeerId,
-                  onActiveChatChanged: (peerId) =>
-                      setState(() => _openChatPeerId = peerId),
-                  onReplyToContact: _selectContactAndJumpToDraw,
-                  onDismissMessage: _dismissMessage,
-                ),
-                MeshTab(
-                  session: session,
-                  nameController: _nameController,
-                  onComposeToContact: _selectContactAndJumpToDraw,
-                  onContactRemoved: _onContactRemoved,
-                  onResetIdentity: _confirmResetIdentity,
-                  showSnack: _showSnack,
-                ),
-              ],
+            child: DefaultTextStyle(
+              style: PixelText.body,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(px(4), px(3), px(4), px(2)),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text('MESH SKETCH', style: PixelText.title),
+                        ),
+                        _SyncStatusPill(isActive: session.isSyncActive),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: IndexedStack(
+                      index: _selectedTab,
+                      children: [
+                        DrawTab(
+                          session: session,
+                          canvasController: _canvasController,
+                          selectedRecipient: _selectedRecipient,
+                          isSending: _isSending,
+                          onRecipientChanged: (contact) => setState(
+                            () => _selectedRecipientId = contact?.userId,
+                          ),
+                          onSend: _sendCurrentSketch,
+                          showSnack: _showSnack,
+                        ),
+                        InboxTab(
+                          session: session,
+                          dismissedIds: _dismissedIds,
+                          dismissedBatchIds: _dismissedBatchIds,
+                          isActiveTab: _selectedTab == 1,
+                          activeChatPeerId: _openChatPeerId,
+                          onActiveChatChanged: (peerId) =>
+                              setState(() => _openChatPeerId = peerId),
+                          onReplyToContact: _selectContactAndJumpToDraw,
+                          onDismissMessage: _dismissMessage,
+                        ),
+                        MeshTab(
+                          session: session,
+                          nameController: _nameController,
+                          onComposeToContact: _selectContactAndJumpToDraw,
+                          onContactRemoved: _onContactRemoved,
+                          onResetIdentity: _confirmResetIdentity,
+                          showSnack: _showSnack,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          bottomNavigationBar: NavigationBar(
-            selectedIndex: _selectedTab,
-            onDestinationSelected: (index) {
-              ScaffoldMessenger.of(context).removeCurrentSnackBar();
-              setState(() => _selectedTab = index);
-            },
-            destinations: [
-              const NavigationDestination(
-                icon: Icon(Icons.gesture_rounded),
-                label: 'Draw',
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(3)),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _PixelTabButton(
+                      label: 'Draw',
+                      selected: _selectedTab == 0,
+                      onTap: () {
+                        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                        setState(() => _selectedTab = 0);
+                      },
+                    ),
+                  ),
+                  SizedBox(width: px(2)),
+                  Expanded(
+                    child: _PixelTabButton(
+                      label: 'Inbox',
+                      badgeKey: const Key('inbox_unread_badge'),
+                      badgeCount: unread,
+                      badgeColor: PixelPalette.accent,
+                      selected: _selectedTab == 1,
+                      onTap: () {
+                        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                        setState(() => _selectedTab = 1);
+                      },
+                    ),
+                  ),
+                  SizedBox(width: px(2)),
+                  Expanded(
+                    child: _PixelTabButton(
+                      label: 'Mesh',
+                      badgeCount: peers,
+                      badgeColor: PixelPalette.success,
+                      selected: _selectedTab == 2,
+                      onTap: () {
+                        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                        setState(() => _selectedTab = 2);
+                      },
+                    ),
+                  ),
+                ],
               ),
-              NavigationDestination(
-                icon: Badge(
-                  key: const Key('inbox_unread_badge'),
-                  isLabelVisible: unread > 0,
-                  label: Text('$unread'),
-                  child: const Icon(Icons.inbox_outlined),
-                ),
-                selectedIcon: Badge(
-                  isLabelVisible: unread > 0,
-                  label: Text('$unread'),
-                  child: const Icon(Icons.inbox_rounded),
-                ),
-                label: 'Inbox',
-              ),
-              NavigationDestination(
-                icon: _peerCountBadge(Icons.hub_outlined),
-                selectedIcon: _peerCountBadge(Icons.hub_rounded),
-                label: 'Mesh',
-              ),
-            ],
+            ),
           ),
         );
       },
     );
   }
+}
 
-  Widget _peerCountBadge(IconData icon) {
-    final peers = widget.session.nearbyPeers;
-    return Badge(
-      isLabelVisible: peers.isNotEmpty,
-      backgroundColor: const Color(0xFF059669),
-      label: Text('${peers.length}'),
-      child: Icon(icon),
+class _PixelTabButton extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final int badgeCount;
+  final Color badgeColor;
+  final Key? badgeKey;
+  final VoidCallback onTap;
+
+  const _PixelTabButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.badgeCount = 0,
+    this.badgeColor = PixelPalette.accent,
+    this.badgeKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: PixelBox(
+        pressed: selected,
+        color: selected ? PixelPalette.ink : PixelPalette.panel,
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              label,
+              style: PixelText.label.copyWith(
+                color: selected ? PixelPalette.paper : PixelPalette.ink,
+              ),
+            ),
+            if (badgeCount > 0) ...[
+              SizedBox(width: px(2)),
+              PixelBox(
+                key: badgeKey,
+                shadow: 0,
+                cornerSteps: 0,
+                color: badgeColor,
+                borderColor: badgeColor,
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 0),
+                child: Text(
+                  '$badgeCount',
+                  style: PixelText.caption.copyWith(
+                    color: PixelPalette.paper,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ] else if (badgeKey != null)
+              SizedBox.shrink(key: badgeKey),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -311,29 +374,25 @@ class _SyncStatusPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = isActive ? const Color(0xFF059669) : const Color(0xFFD97706);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
+    final px = PixelScale.of(context);
+    final color = isActive ? PixelPalette.success : PixelPalette.warning;
+    return PixelBox(
+      shadow: 0,
+      borderColor: color,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ColoredBox(
+            color: color,
+            child: SizedBox.square(dimension: px(5)),
           ),
-          const SizedBox(width: 6),
+          SizedBox(width: px(2)),
           Text(
-            isActive ? 'Syncing' : 'Paused',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+            isActive ? 'SYNCING' : 'PAUSED',
+            style: PixelText.caption.copyWith(
               color: color,
+              fontWeight: FontWeight.w700,
             ),
           ),
         ],

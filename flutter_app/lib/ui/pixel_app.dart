@@ -7,6 +7,7 @@ import '../drawing_model.dart';
 import '../message.dart';
 import '../messenger_session.dart';
 import '../theme.dart';
+import '../widgets/address_book_tab.dart';
 import '../widgets/drawing_canvas.dart';
 import '../widgets/inbox_tab.dart';
 import '../widgets/mesh_tab.dart';
@@ -100,7 +101,7 @@ class _PixelAppState extends State<PixelApp> {
 }
 
 /// Pixel stage combining `pixel_demo` chrome & stepped slide panels with live
-/// sketch sending, 1-on-1 E2EE/nearby chat, Inbox, and Mesh controls.
+/// sketch sending, 1-on-1 E2EE/nearby chat, Inbox, Contacts, and Settings.
 class PixelAppScreen extends StatefulWidget {
   final MessengerSession session;
 
@@ -245,28 +246,31 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
         from: from,
         steps: _steps,
         duration: _duration,
-        builder: (ctx) => Scaffold(
-          backgroundColor: PixelPalette.paper,
-          body: SafeArea(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.all(PixelScale.of(ctx)(4)),
-                  child: Row(
-                    children: [
-                      PixelButton(
-                        key: const Key('pixel_page_back'),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                        child: const Text('< BACK'),
-                      ),
-                      SizedBox(width: PixelScale.of(ctx)(4)),
-                      Expanded(child: Text(title, style: PixelText.title)),
-                    ],
+        builder: (ctx) => DefaultTextStyle(
+          style: PixelText.body,
+          child: Scaffold(
+            backgroundColor: PixelPalette.paper,
+            body: SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.all(PixelScale.of(ctx)(4)),
+                    child: Row(
+                      children: [
+                        PixelButton(
+                          key: const Key('pixel_page_back'),
+                          onPressed: () => Navigator.of(ctx).pop(),
+                          child: const Text('< BACK'),
+                        ),
+                        SizedBox(width: PixelScale.of(ctx)(4)),
+                        Expanded(child: Text(title, style: PixelText.title)),
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(child: body(ctx)),
-              ],
+                  Expanded(child: body(ctx)),
+                ],
+              ),
             ),
           ),
         ),
@@ -620,55 +624,85 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
         ),
         SizedBox(height: px(3)),
         PixelButton(
-          key: const Key('pixel_menu_mesh'),
+          key: const Key('pixel_menu_contacts'),
           onPressed: () => _pushPage(
-            'CONTACTS & MESH',
-            PixelEdge.bottom,
+            'CONTACTS',
+            PixelEdge.right,
             (ctx) => ListenableBuilder(
               listenable: _session,
-              builder: (_, __) => MeshTab(
-                session: _session,
-                nameController: _nameController,
-                onComposeToContact: (c) {
-                  Navigator.of(ctx).pop();
-                  _addressContact(c);
-                },
-                onContactRemoved: (c) {
-                  if (_selectedRecipientId == c.userId) {
-                    setState(() => _selectedRecipientId = null);
-                  }
-                  if (_activeChatPeerId == c.userId) {
-                    setState(() => _activeChatPeerId = null);
-                  }
-                },
-                onResetIdentity: () async {
-                  await _session.resetIdentityAndAddressBook();
-                  if (!mounted) return;
-                  setState(() {
-                    _selectedRecipientId = _activeChatPeerId = null;
-                    _dismissedIds.clear();
-                    _dismissedBatchIds.clear();
-                    _nameController.text = _session.localUser.user.name;
-                  });
-                  _showToast('Reset identity & contacts');
-                },
-                showSnack: _showToast,
+              builder: (_, __) => ListView(
+                padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(8)),
+                children: [
+                  AddressBookCard(
+                    contacts: _session.contacts,
+                    onComposeToContact: (c) {
+                      Navigator.of(ctx).pop();
+                      _addressContact(c);
+                    },
+                    onRenameContact: (c, nick) async {
+                      await _session.renameContact(c.userId, nick);
+                      _showToast('Updated contact');
+                    },
+                    onRemoveContact: (c) async {
+                      await _session.removeContact(c.userId);
+                      if (_selectedRecipientId == c.userId) {
+                        setState(() => _selectedRecipientId = null);
+                      }
+                      if (_activeChatPeerId == c.userId) {
+                        setState(() => _activeChatPeerId = null);
+                      }
+                      _showToast('Removed ${c.displayName}');
+                    },
+                  ),
+                  SizedBox(height: px(4)),
+                  NearbyPeersCard(
+                    peers: _session.nearbyPeers,
+                    maxHops: _session.meshConfig.maxHops,
+                  ),
+                ],
               ),
             ),
           ),
-          child: Text('CONTACTS & MESH (${_session.contacts.length})'),
+          child: Text('CONTACTS (${_session.contacts.length})'),
         ),
-        SizedBox(height: px(4)),
+        SizedBox(height: px(3)),
         PixelButton(
-          key: const Key('pixel_toggle_sync'),
-          color: _session.isSyncActive
-              ? PixelPalette.success
-              : PixelPalette.warning,
-          onPressed: () => _session.setSyncActive(!_session.isSyncActive),
-          child: Text(
-            _session.isSyncActive ? 'RADIO: ON' : 'RADIO: PAUSED',
-            style: PixelText.label.copyWith(color: PixelPalette.paper),
+          key: const Key('pixel_menu_settings'),
+          onPressed: () => _pushPage(
+            'SETTINGS',
+            PixelEdge.bottom,
+            (ctx) => ListenableBuilder(
+              listenable: _session,
+              builder: (_, __) => ListView(
+                padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(8)),
+                children: [
+                  ThisDeviceCard(
+                    session: _session,
+                    nameController: _nameController,
+                    showSnack: _showToast,
+                  ),
+                  SizedBox(height: px(4)),
+                  SyncSettingsCard(
+                    session: _session,
+                    onResetIdentity: () async {
+                      final ok = await showPixelResetIdentityDialog(ctx);
+                      if (!ok) return;
+                      await _session.resetIdentityAndAddressBook();
+                      if (!mounted) return;
+                      setState(() {
+                        _selectedRecipientId = _activeChatPeerId = null;
+                        _dismissedIds.clear();
+                        _dismissedBatchIds.clear();
+                        _nameController.text = _session.localUser.user.name;
+                      });
+                      _showToast('Reset identity & contacts');
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
+          child: const Text('SETTINGS'),
         ),
         SizedBox(height: px(5)),
         const Text('MOTION TUNING', style: PixelText.caption),

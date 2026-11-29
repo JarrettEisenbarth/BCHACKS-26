@@ -188,7 +188,7 @@ void main() {
     );
 
     testWidgets(
-      'burger menu pushes Inbox and Contacts & Mesh routes via PixelSlideRoute',
+      'burger menu pushes pixel-styled Inbox, Contacts, and Settings pages via PixelSlideRoute',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(420, 900);
@@ -213,12 +213,34 @@ void main() {
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
 
+        // 1. Contacts page -> rename Bob in pixel dialog.
         await tester.tap(find.byKey(const Key('pixel_burger')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('pixel_menu_mesh')));
+        await tester.tap(find.byKey(const Key('pixel_menu_contacts')));
         await tester.pumpAndSettle();
 
-        expect(find.text('CONTACTS & MESH'), findsOneWidget);
+        expect(find.text('ADDRESS BOOK'), findsOneWidget);
+        await tester.tap(find.byKey(Key('rename_contact_${bob.id}')));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('contact_nickname_field')),
+          'Bobby',
+        );
+        await tester.tap(find.byKey(const Key('save_nickname_button')));
+        await tester.pumpAndSettle();
+        expect(session.getContact(bob.id)?.displayName, 'Bobby');
+
+        await tester.tap(find.byKey(const Key('pixel_page_back')));
+        await tester.pumpAndSettle();
+
+        // 2. Settings page -> update display name, toggle sync, reset identity.
+        await tester.tap(find.byKey(const Key('pixel_burger')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pixel_menu_settings')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('THIS DEVICE'), findsOneWidget);
         await tester.enterText(
           find.byKey(const Key('display_name_field')),
           'Alice Pixel',
@@ -227,8 +249,20 @@ void main() {
         await tester.pumpAndSettle();
         expect(session.localUser.user.name, 'Alice Pixel');
 
-        await tester.tap(find.byKey(const Key('pixel_page_back')));
+        await tester.tap(find.byKey(const Key('sync_active_switch')));
+        await tester.pump();
+        expect(session.isSyncActive, isFalse);
+
+        final oldId = session.localUser.id;
+        await tester.tap(find.byKey(const Key('reset_identity_button')));
         await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const Key('confirm_reset_identity_button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(session.localUser.id, isNot(equals(oldId)));
+        expect(session.contacts, isEmpty);
 
         await tester.pump(const Duration(seconds: 3));
         await tester.pumpAndSettle();

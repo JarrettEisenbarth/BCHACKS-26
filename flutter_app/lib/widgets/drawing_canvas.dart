@@ -4,6 +4,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../drawing_model.dart';
+import '../ui/pixel_box.dart';
+import '../ui/pixel_theme.dart';
 
 /// Sketch paper color (bitmap palette index 0).
 const Color kPaperColor = Color(0xFFFAFBFD);
@@ -354,21 +356,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
     return ListenableBuilder(
       listenable: controller,
       builder: (context, _) {
-        final sheet = AspectRatio(
-          aspectRatio: controller.width / controller.height,
-          child: Container(
-            decoration: widget.fullBleed
-                ? const BoxDecoration(color: kPaperColor)
-                : BoxDecoration(
-                    color: kPaperColor,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: const Color(0xFFCBD5E1),
-                      width: 1.5,
-                    ),
-                  ),
-            clipBehavior: widget.fullBleed ? Clip.hardEdge : Clip.antiAlias,
-            child: LayoutBuilder(
+        Widget buildSurface() => LayoutBuilder(
               builder: (context, constraints) {
                 final size = Size(constraints.maxWidth, constraints.maxHeight);
                 return Listener(
@@ -407,17 +395,11 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                           ),
                         ),
                         if (!controller.hasContent)
-                          IgnorePointer(
+                          const IgnorePointer(
                             child: Center(
                               child: Text(
                                 'Draw with your finger',
-                                style: TextStyle(
-                                  color: const Color(0xFF64748B)
-                                      .withValues(alpha: 0.75),
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w500,
-                                  letterSpacing: 0.1,
-                                ),
+                                style: PixelText.caption,
                               ),
                             ),
                           ),
@@ -426,8 +408,22 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                   ),
                 );
               },
-            ),
-          ),
+            );
+
+        final sheet = AspectRatio(
+          aspectRatio: controller.width / controller.height,
+          child: widget.fullBleed
+              ? ColoredBox(
+                  color: kPaperColor,
+                  child: ClipRect(child: buildSurface()),
+                )
+              : PixelBox(
+                  color: kPaperColor,
+                  cornerSteps: 0,
+                  shadow: 2,
+                  padding: EdgeInsets.zero,
+                  child: ClipRect(child: buildSurface()),
+                ),
         );
 
         return Column(
@@ -442,7 +438,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
               ),
             ),
             if (widget.showToolbar) ...[
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               _ToolbarStrip(controller: controller),
             ],
           ],
@@ -459,98 +455,68 @@ class _ToolbarStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget divider(double hMargin) => Container(
-          width: 1,
-          height: 22,
-          margin: EdgeInsets.symmetric(horizontal: hMargin),
-          color: const Color(0xFFE2E8F0),
-        );
-
-    return Material(
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xFFCBD5E1)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (var i = 0; i < kSketchInkPalette.length; i++) ...[
-                      _ColorSwatchButton(
-                        key: Key('ink_swatch_$i'),
-                        color: kSketchInkPalette[i],
-                        selected: !controller.isEraser &&
-                            controller.selectedColor.toARGB32() ==
-                                kSketchInkPalette[i].toARGB32(),
-                        onTap: () =>
-                            controller.selectColor(kSketchInkPalette[i]),
-                      ),
-                      const SizedBox(width: 5),
-                    ],
-                    IconButton(
-                      key: const Key('canvas_eraser_button'),
-                      tooltip: 'Eraser',
-                      visualDensity: VisualDensity.compact,
-                      constraints:
-                          const BoxConstraints(minWidth: 32, minHeight: 32),
-                      padding: EdgeInsets.zero,
-                      isSelected: controller.isEraser,
-                      style: IconButton.styleFrom(
-                        backgroundColor: controller.isEraser
-                            ? const Color(0xFF1D4ED8).withValues(alpha: 0.10)
-                            : Colors.transparent,
-                      ),
-                      onPressed: controller.selectEraser,
-                      icon:
-                          const Icon(Icons.auto_fix_normal_outlined, size: 20),
+    final px = PixelScale.of(context);
+    return PixelBox(
+      shadow: 2,
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (var i = 0; i < kSketchInkPalette.length; i++) ...[
+                    _ColorSwatchButton(
+                      key: Key('ink_swatch_$i'),
+                      color: kSketchInkPalette[i],
+                      selected: !controller.isEraser &&
+                          controller.selectedColor.toARGB32() ==
+                              kSketchInkPalette[i].toARGB32(),
+                      onTap: () => controller.selectColor(kSketchInkPalette[i]),
                     ),
-                    divider(6),
-                    for (final brush in kBrushSizes) ...[
-                      _BrushSizeButton(
-                        key: Key('brush_${brush.label.toLowerCase()}'),
-                        label: brush.label,
-                        previewRadius: brush.previewRadius,
-                        selected: controller.selectedDiameter == brush.diameter,
-                        activeColor: controller.isEraser
-                            ? const Color(0xFF94A3B8)
-                            : controller.selectedColor,
-                        onTap: () => controller.selectDiameter(brush.diameter),
-                      ),
-                      const SizedBox(width: 4),
-                    ],
+                    SizedBox(width: px(2)),
                   ],
-                ),
+                  PixelButton(
+                    key: const Key('canvas_eraser_button'),
+                    color: controller.isEraser
+                        ? PixelPalette.surface
+                        : PixelPalette.panel,
+                    onPressed: controller.selectEraser,
+                    child: const Text('ERASE'),
+                  ),
+                  SizedBox(width: px(3)),
+                  for (final brush in kBrushSizes) ...[
+                    _BrushSizeButton(
+                      key: Key('brush_${brush.label.toLowerCase()}'),
+                      diameter: brush.diameter,
+                      selected: controller.selectedDiameter == brush.diameter,
+                      activeColor: controller.isEraser
+                          ? PixelPalette.muted
+                          : controller.selectedColor,
+                      onTap: () => controller.selectDiameter(brush.diameter),
+                    ),
+                    SizedBox(width: px(2)),
+                  ],
+                ],
               ),
             ),
-            divider(4),
-            IconButton(
-              key: const Key('canvas_undo_button'),
-              tooltip: 'Undo stroke',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-              padding: EdgeInsets.zero,
-              onPressed: controller.canUndo ? controller.undo : null,
-              icon: const Icon(Icons.undo_rounded, size: 20),
-            ),
-            IconButton(
-              key: const Key('canvas_clear_button'),
-              tooltip: 'Clear canvas',
-              visualDensity: VisualDensity.compact,
-              constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-              padding: EdgeInsets.zero,
-              onPressed: controller.hasContent || controller.canUndo
-                  ? controller.clear
-                  : null,
-              icon: const Icon(Icons.delete_sweep_outlined, size: 20),
-            ),
-          ],
-        ),
+          ),
+          SizedBox(width: px(2)),
+          PixelButton(
+            key: const Key('canvas_undo_button'),
+            onPressed: controller.canUndo ? controller.undo : null,
+            child: const Text('UNDO'),
+          ),
+          SizedBox(width: px(2)),
+          PixelButton(
+            key: const Key('canvas_clear_button'),
+            onPressed: controller.hasContent || controller.canUndo
+                ? controller.clear
+                : null,
+            child: const Text('CLR'),
+          ),
+        ],
       ),
     );
   }
@@ -570,43 +536,31 @@ class _ColorSwatchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        width: 32,
-        height: 32,
-        padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          border: Border.all(
-            color: selected ? const Color(0xFF1D4ED8) : Colors.transparent,
-            width: 2,
-          ),
-        ),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: color,
-            shape: BoxShape.circle,
-          ),
-        ),
+      child: PixelBox(
+        pressed: selected,
+        color: color,
+        borderColor: selected ? PixelPalette.accent : PixelPalette.outline,
+        border: selected ? 2 : 1,
+        padding: EdgeInsets.zero,
+        child: SizedBox.square(dimension: px(14)),
       ),
     );
   }
 }
 
 class _BrushSizeButton extends StatelessWidget {
-  final String label;
-  final double previewRadius;
+  final double diameter;
   final bool selected;
   final Color activeColor;
   final VoidCallback onTap;
 
   const _BrushSizeButton({
     super.key,
-    required this.label,
-    required this.previewRadius,
+    required this.diameter,
     required this.selected,
     required this.activeColor,
     required this.onTap,
@@ -614,27 +568,20 @@ class _BrushSizeButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: '$label brush',
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          width: 32,
-          height: 32,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: selected
-                ? const Color(0xFF1D4ED8).withValues(alpha: 0.10)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(8),
-          ),
-          child: Container(
-            width: previewRadius * 2,
-            height: previewRadius * 2,
-            decoration: BoxDecoration(
-              color: activeColor,
-              shape: BoxShape.circle,
+    final px = PixelScale.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: PixelBox(
+        pressed: selected,
+        color: selected ? PixelPalette.surface : PixelPalette.panel,
+        padding: const EdgeInsets.all(2),
+        child: SizedBox.square(
+          dimension: px(12),
+          child: Center(
+            child: SizedBox.square(
+              dimension: px(diameter),
+              child: ColoredBox(color: activeColor),
             ),
           ),
         ),

@@ -7,6 +7,8 @@ import '../mesh_peer_resolver.dart';
 import '../message.dart';
 import '../message_timestamp_formatter.dart';
 import '../messenger_session.dart';
+import '../ui/pixel_box.dart';
+import '../ui/pixel_theme.dart';
 import 'drawing_preview.dart';
 
 /// Summary and chronological message history for an individual 1-on-1 peer chat.
@@ -32,10 +34,8 @@ class ChatThread {
   Message? get latestMessage => messages.isEmpty ? null : messages.last;
 }
 
-/// Inbox tab organizing sketches into individual 1-on-1 user chats rather than
-/// a single mixed feed, with Discord-style timestamps (`Just now` -> `2 mins ago`
-/// -> `1 day ago` -> actual timestamp), async E2EE decryption, swipe deletion,
-/// and one-tap sketch replies.
+/// Pixel-styled Inbox organizing sketches into 1-on-1 peer chats with
+/// Discord-style timestamps, async E2EE decryption, swipe deletion, and replies.
 class InboxTab extends StatefulWidget {
   final MessengerSession session;
   final Set<String> dismissedIds;
@@ -69,10 +69,9 @@ class _InboxTabState extends State<InboxTab> {
   Timer? _timestampRefreshTimer;
   final Set<String> _markingSeenIds = <String>{};
 
-  String? get _selectedPeerId =>
-      widget.onActiveChatChanged != null
-          ? widget.activeChatPeerId
-          : _internalSelectedPeerId;
+  String? get _selectedPeerId => widget.onActiveChatChanged != null
+      ? widget.activeChatPeerId
+      : _internalSelectedPeerId;
 
   void _setSelectedPeerId(String? peerId) {
     if (widget.onActiveChatChanged != null) {
@@ -88,8 +87,13 @@ class _InboxTabState extends State<InboxTab> {
       (m.id != null && widget.dismissedIds.contains(m.id)) ||
       (m.batchId != null && widget.dismissedBatchIds.contains(m.batchId));
 
-  static String _shortId(String id) =>
-      id.length <= 8 ? id : id.substring(0, 8);
+  static String _shortId(String id) => id.length <= 8 ? id : id.substring(0, 8);
+
+  static String? _nonEmpty(String? value) {
+    if (value == null) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   @override
   void initState() {
@@ -201,9 +205,7 @@ class _InboxTabState extends State<InboxTab> {
     }
   }
 
-  void _closeChat() {
-    _setSelectedPeerId(null);
-  }
+  void _closeChat() => _setSelectedPeerId(null);
 
   List<ChatThread> _buildChatThreads() {
     final myId = widget.session.localUser.id;
@@ -214,10 +216,7 @@ class _InboxTabState extends State<InboxTab> {
       final String? peerId;
       if (message.senderId == myId) {
         final recipient = message.recipientId?.trim();
-        if (recipient == null || recipient.isEmpty) {
-          // Local user's unaddressed active broadcast intro (managed on Draw tab).
-          continue;
-        }
+        if (recipient == null || recipient.isEmpty) continue;
         peerId = recipient;
       } else {
         peerId = message.senderId;
@@ -226,10 +225,10 @@ class _InboxTabState extends State<InboxTab> {
       grouped.putIfAbsent(peerId, () => <Message>[]).add(message);
     }
 
-    final threads = <ChatThread>[];
-    for (final entry in grouped.entries) {
-      threads.add(_buildSingleThread(entry.key, entry.value, myId: myId));
-    }
+    final threads = <ChatThread>[
+      for (final entry in grouped.entries)
+        _buildSingleThread(entry.key, entry.value, myId: myId),
+    ];
 
     threads.sort((a, b) {
       final ta = a.latestMessage?.timestamp;
@@ -275,35 +274,29 @@ class _InboxTabState extends State<InboxTab> {
     for (var i = chronological.length - 1; i >= 0; i--) {
       final msg = chronological[i];
       if (msg.senderId != peerId) continue;
-      final candidateName = msg.senderName?.trim();
-      if (inlineSenderName == null &&
-          candidateName != null &&
-          candidateName.isNotEmpty) {
+      final candidateName = _nonEmpty(msg.senderName);
+      if (inlineSenderName == null && candidateName != null) {
         inlineSenderName = candidateName;
       }
-      final candidateKey = msg.senderPublicKey?.trim();
-      if (candidateKey != null && candidateKey.isNotEmpty) {
+      if (_nonEmpty(msg.senderPublicKey) != null) {
         hasInlineSenderKey = true;
       }
     }
 
-    final displayName =
-        _nonEmpty(contact?.nickname) ??
+    final displayName = _nonEmpty(contact?.nickname) ??
         _nonEmpty(contact?.name) ??
         _nonEmpty(syncedUser?.name) ??
         inlineSenderName ??
         _nonEmpty(nearbyPeer?.name) ??
         'Peer ${_shortId(peerId)}';
 
-    final hasPublicKey =
-        (contact?.hasPublicKey ?? false) ||
+    final hasPublicKey = (contact?.hasPublicKey ?? false) ||
         (_nonEmpty(syncedUser?.publicKey) != null) ||
         (_nonEmpty(nearbyPeer?.publicKey) != null) ||
         hasInlineSenderKey;
 
-    final unreadCount = chronological
-        .where((m) => m.senderId != myId && !m.seen)
-        .length;
+    final unreadCount =
+        chronological.where((m) => m.senderId != myId && !m.seen).length;
 
     return ChatThread(
       peerId: peerId,
@@ -316,24 +309,9 @@ class _InboxTabState extends State<InboxTab> {
     );
   }
 
-  static String? _nonEmpty(String? value) {
-    if (value == null) return null;
-    final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
-  }
-
   String _localAuthorLabel() {
     final myName = widget.session.localUser.user.name.trim();
-    return myName.isEmpty ? 'You' : '$myName (You)';
-  }
-
-  String _formatDetailTimestamp(DateTime timestamp, DateTime now) {
-    final discord = MessageTimestampFormatter.formatDiscordTimestamp(
-      timestamp,
-      now: now,
-    );
-    final actual = MessageTimestampFormatter.formatActualTimestamp(timestamp);
-    return discord == actual ? actual : '$discord · $actual';
+    return myName.isEmpty ? 'YOU' : '$myName (YOU)';
   }
 
   Future<void> _openMessageDetail(ChatThread thread, Message message) async {
@@ -345,87 +323,98 @@ class _InboxTabState extends State<InboxTab> {
 
     final isOutgoing = message.senderId == myId;
     final headerLabel = isOutgoing
-        ? '${_localAuthorLabel()} → ${thread.displayName}'
+        ? '${_localAuthorLabel()} -> ${thread.displayName}'
         : thread.displayName;
     final replyContact = thread.contact;
     final now = _currentNow();
+    final discord = MessageTimestampFormatter.formatDiscordTimestamp(
+      message.timestamp,
+      now: now,
+    );
+    final actual = MessageTimestampFormatter.formatActualTimestamp(
+      message.timestamp,
+    );
 
-    await showModalBottomSheet<void>(
+    await showDialog<void>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-            child: SizedBox(
-              height: MediaQuery.sizeOf(sheetContext).height * 0.68,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+      builder: (dialogContext) {
+        final px = PixelScale.of(dialogContext);
+        return DefaultTextStyle(
+          style: PixelText.body,
+          child: Material(
+            type: MaterialType.transparency,
+            child: Center(
+              child: Padding(
+                padding: EdgeInsets.all(px(6)),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 420,
+                    maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.76,
+                  ),
+                  child: PixelBox(
+                    shadow: 3,
+                    padding: const EdgeInsets.all(6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
                           children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
                                     headerLabel,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      color: Color(0xFF0F172A),
-                                    ),
+                                    style: PixelText.label,
                                   ),
-                                ),
-                                const SizedBox(width: 8),
-                                _SecurityModePill(encrypted: message.encrypted),
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _formatDetailTimestamp(message.timestamp, now),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF64748B),
+                                  Text(
+                                    discord == actual
+                                        ? actual
+                                        : '$discord · $actual',
+                                    style: PixelText.caption,
+                                  ),
+                                ],
                               ),
+                            ),
+                            _SecurityModePill(encrypted: message.encrypted),
+                            SizedBox(width: px(3)),
+                            PixelButton(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(),
+                              child: const Text('X'),
                             ),
                           ],
                         ),
-                      ),
-                      if (replyContact != null)
-                        TextButton.icon(
-                          onPressed: () {
-                            Navigator.of(sheetContext).pop();
-                            widget.onReplyToContact(replyContact);
-                          },
-                          icon: const Icon(Icons.reply_rounded, size: 18),
-                          label: const Text('Reply'),
+                        SizedBox(height: px(4)),
+                        Expanded(
+                          child: _DecryptedDrawingView(
+                            session: widget.session,
+                            message: message,
+                          ),
                         ),
-                      IconButton(
-                        tooltip: 'Close preview',
-                        onPressed: () => Navigator.of(sheetContext).pop(),
-                        icon: const Icon(Icons.close_rounded),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: _DecryptedDrawingView(
-                      session: widget.session,
-                      message: message,
-                      borderRadius: 16,
+                        if (replyContact != null) ...[
+                          SizedBox(height: px(4)),
+                          PixelButton(
+                            color: PixelPalette.accent,
+                            onPressed: () {
+                              Navigator.of(dialogContext).pop();
+                              widget.onReplyToContact(replyContact);
+                            },
+                            child: Text(
+                              'REPLY TO ${replyContact.displayName.toUpperCase()}',
+                              textAlign: TextAlign.center,
+                              style: PixelText.label.copyWith(
+                                color: PixelPalette.paper,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -453,44 +442,37 @@ class _InboxTabState extends State<InboxTab> {
         const [],
         myId: widget.session.localUser.id,
       );
-      return _buildConversationView(activeThread, now);
+      return _buildConversationView(context, activeThread, now);
     }
 
-    return _buildChatListView(threads, now);
+    return _buildChatListView(context, threads, now);
   }
 
-  Widget _buildChatListView(List<ChatThread> threads, DateTime now) {
+  Widget _buildChatListView(
+    BuildContext context,
+    List<ChatThread> threads,
+    DateTime now,
+  ) {
+    final px = PixelScale.of(context);
     if (threads.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.forum_outlined,
-                size: 40,
-                color: Color(0xFF64748B),
-              ),
-              SizedBox(height: 10),
-              Text(
-                'No chats yet',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0F172A),
+          padding: EdgeInsets.all(px(6)),
+          child: const PixelBox(
+            shadow: 1,
+            padding: EdgeInsets.all(6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('NO CHATS YET', style: PixelText.title),
+                SizedBox(height: 6),
+                Text(
+                  'Send a main unicast sketch to nearby peers or pick a saved contact to start chatting.',
+                  textAlign: TextAlign.center,
+                  style: PixelText.caption,
                 ),
-              ),
-              SizedBox(height: 6),
-              Text(
-                'Set your main unicast introduction for nearby peers or pick a saved contact to start an individual sketch chat.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF64748B),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -500,32 +482,32 @@ class _InboxTabState extends State<InboxTab> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(2)),
           child: Text(
             'Direct Chats (${threads.length})',
-            style: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.2,
-              color: Color(0xFF64748B),
-            ),
+            style: PixelText.label.copyWith(color: PixelPalette.muted),
           ),
         ),
         Expanded(
           child: ListView.separated(
             key: const Key('chat_threads_list'),
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 16),
+            padding: EdgeInsets.fromLTRB(px(4), 0, px(4), px(6)),
             itemCount: threads.length,
-            separatorBuilder: (context, index) => const SizedBox(height: 8),
+            separatorBuilder: (_, __) => SizedBox(height: px(3)),
             itemBuilder: (context, index) =>
-                _buildChatThreadTile(threads[index], now),
+                _buildChatThreadTile(context, threads[index], now),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildChatThreadTile(ChatThread thread, DateTime now) {
+  Widget _buildChatThreadTile(
+    BuildContext context,
+    ChatThread thread,
+    DateTime now,
+  ) {
+    final px = PixelScale.of(context);
     final myId = widget.session.localUser.id;
     final latest = thread.latestMessage;
     final hasUnread = thread.unreadCount > 0;
@@ -541,302 +523,235 @@ class _InboxTabState extends State<InboxTab> {
     if (latest == null) {
       snippet = 'No sketches yet';
     } else if (isLatestOutgoing) {
-      snippet = latest.encrypted
-          ? 'You sent an encrypted sketch'
-          : 'You sent a nearby sketch';
+      snippet =
+          latest.encrypted ? 'You: encrypted sketch' : 'You: nearby sketch';
     } else {
-      snippet = latest.encrypted
-          ? 'Sent an encrypted sketch'
-          : 'Sent a nearby intro sketch';
+      snippet = latest.encrypted ? 'Encrypted sketch' : 'Nearby intro sketch';
     }
 
-    return Material(
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: hasUnread ? const Color(0xFF1D4ED8) : const Color(0xFFCBD5E1),
-          width: hasUnread ? 1.5 : 1.0,
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: Key('chat_thread_${thread.peerId}'),
-        onTap: () => _openChat(thread),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-          child: Row(
-            children: [
-              _PeerAvatar(
-                label: thread.displayName,
-                isNearby: thread.nearbyPeer != null,
-                radius: 21,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            thread.displayName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: hasUnread
-                                  ? FontWeight.w700
-                                  : FontWeight.w600,
-                              color: const Color(0xFF0F172A),
-                            ),
+    return GestureDetector(
+      key: Key('chat_thread_${thread.peerId}'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () => _openChat(thread),
+      child: PixelBox(
+        shadow: 2,
+        borderColor: hasUnread ? PixelPalette.accent : PixelPalette.outline,
+        border: hasUnread ? 2 : 1,
+        padding: const EdgeInsets.all(4),
+        child: Row(
+          children: [
+            _PixelPeerAvatar(
+              label: thread.displayName,
+              isNearby: thread.nearbyPeer != null,
+            ),
+            SizedBox(width: px(3)),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          thread.displayName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PixelText.label,
+                        ),
+                      ),
+                      if (timestampLabel.isNotEmpty) ...[
+                        SizedBox(width: px(2)),
+                        Text(
+                          timestampLabel,
+                          key: Key('chat_timestamp_${thread.peerId}'),
+                          style: PixelText.caption.copyWith(
+                            color: hasUnread
+                                ? PixelPalette.accent
+                                : PixelPalette.muted,
+                            fontWeight: hasUnread ? FontWeight.w700 : null,
                           ),
                         ),
-                        if (timestampLabel.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          Text(
-                            timestampLabel,
-                            key: Key('chat_timestamp_${thread.peerId}'),
-                            style: TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: hasUnread
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                              color: hasUnread
-                                  ? const Color(0xFF1D4ED8)
-                                  : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ],
                       ],
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        if (latest != null) ...[
-                          Icon(
-                            latest.encrypted
-                                ? Icons.lock_rounded
-                                : Icons.wifi_tethering_rounded,
-                            size: 13,
-                            color: latest.encrypted
-                                ? const Color(0xFF059669)
-                                : const Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 4),
-                        ],
-                        Expanded(
-                          child: Text(
-                            snippet,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: hasUnread
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                              color: hasUnread
-                                  ? const Color(0xFF0F172A)
-                                  : const Color(0xFF64748B),
-                            ),
-                          ),
-                        ),
-                        if (hasUnread) ...[
-                          const SizedBox(width: 6),
-                          Container(
-                            key: Key('chat_unread_${thread.peerId}'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1D4ED8),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '${thread.unreadCount}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-              if (latest != null) ...[
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 46,
-                  height: 46,
-                  child: _DecryptedDrawingView(
-                    session: widget.session,
-                    message: latest,
-                    borderRadius: 8,
-                    compactError: true,
+                    ],
                   ),
+                  SizedBox(height: px(2)),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          snippet,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PixelText.caption.copyWith(
+                            color: hasUnread
+                                ? PixelPalette.ink
+                                : PixelPalette.muted,
+                          ),
+                        ),
+                      ),
+                      if (hasUnread) ...[
+                        SizedBox(width: px(2)),
+                        PixelBox(
+                          key: Key('chat_unread_${thread.peerId}'),
+                          shadow: 0,
+                          cornerSteps: 0,
+                          color: PixelPalette.accent,
+                          borderColor: PixelPalette.accent,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 3,
+                            vertical: 1,
+                          ),
+                          child: Text(
+                            '${thread.unreadCount}',
+                            style: PixelText.caption.copyWith(
+                              color: PixelPalette.paper,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            if (latest != null) ...[
+              SizedBox(width: px(3)),
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: _DecryptedDrawingView(
+                  session: widget.session,
+                  message: latest,
+                  compactError: true,
                 ),
-              ],
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _buildConversationView(ChatThread thread, DateTime now) {
+  Widget _buildConversationView(
+    BuildContext context,
+    ChatThread thread,
+    DateTime now,
+  ) {
+    final px = PixelScale.of(context);
     final statusParts = <String>[
-      thread.hasPublicKey ? 'End-to-end encrypted' : 'Nearby mesh peer',
+      thread.hasPublicKey ? 'E2EE' : 'MESH',
       if (thread.nearbyPeer != null) thread.nearbyPeer!.hopBadgeLabel,
     ];
 
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) {
-          _closeChat();
-        }
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeChat();
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.fromLTRB(6, 4, 14, 8),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(
-                bottom: BorderSide(color: Color(0xFFCBD5E1)),
-              ),
-            ),
-            child: Row(
-              children: [
-                IconButton(
-                  key: const Key('chat_back_button'),
-                  tooltip: 'All chats',
-                  onPressed: _closeChat,
-                  icon: const Icon(
-                    Icons.arrow_back_rounded,
-                    color: Color(0xFF0F172A),
+          Padding(
+            padding: EdgeInsets.fromLTRB(px(3), px(1), px(3), px(2)),
+            child: PixelBox(
+              shadow: 1,
+              padding: const EdgeInsets.all(3),
+              child: Row(
+                children: [
+                  PixelButton(
+                    key: const Key('chat_back_button'),
+                    onPressed: _closeChat,
+                    child: const Text('<'),
                   ),
-                ),
-                _PeerAvatar(
-                  label: thread.displayName,
-                  isNearby: thread.nearbyPeer != null,
-                  radius: 17,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        thread.displayName,
-                        key: Key('chat_header_title_${thread.peerId}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: Color(0xFF0F172A),
+                  SizedBox(width: px(3)),
+                  _PixelPeerAvatar(
+                    label: thread.displayName,
+                    isNearby: thread.nearbyPeer != null,
+                  ),
+                  SizedBox(width: px(3)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          thread.displayName,
+                          key: Key('chat_header_title_${thread.peerId}'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PixelText.label,
+                        ),
+                        Text(
+                          statusParts.join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PixelText.caption,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (thread.contact != null)
+                    PixelButton(
+                      key: Key('chat_reply_button_${thread.peerId}'),
+                      color: PixelPalette.accent,
+                      onPressed: () => widget.onReplyToContact(thread.contact!),
+                      child: Text(
+                        'DRAW',
+                        style: PixelText.label.copyWith(
+                          color: PixelPalette.paper,
                         ),
                       ),
-                      Row(
-                        children: [
-                          Icon(
-                            thread.hasPublicKey
-                                ? Icons.lock_rounded
-                                : Icons.wifi_tethering_rounded,
-                            size: 11.5,
-                            color: thread.hasPublicKey
-                                ? const Color(0xFF059669)
-                                : const Color(0xFF64748B),
-                          ),
-                          const SizedBox(width: 4),
-                          Flexible(
-                            child: Text(
-                              statusParts.join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                if (thread.contact != null)
-                  FilledButton.tonalIcon(
-                    key: Key('chat_reply_button_${thread.peerId}'),
-                    style: FilledButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 6,
-                      ),
                     ),
-                    onPressed: () => widget.onReplyToContact(thread.contact!),
-                    icon: const Icon(Icons.brush_rounded, size: 16),
-                    label: const Text('Draw'),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
           Expanded(
             child: thread.messages.isEmpty
                 ? Center(
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      padding: EdgeInsets.all(px(6)),
                       child: Text(
                         'No sketches in your chat with ${thread.displayName} yet.',
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          color: Color(0xFF64748B),
-                        ),
+                        style: PixelText.caption,
                       ),
                     ),
                   )
                 : ListView.builder(
                     key: Key('chat_messages_list_${thread.peerId}'),
                     reverse: true,
-                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                    padding: EdgeInsets.symmetric(
+                      horizontal: px(3),
+                      vertical: px(3),
+                    ),
                     itemCount: thread.messages.length,
                     itemBuilder: (context, index) {
-                      final chronologicalIndex =
-                          thread.messages.length - 1 - index;
-                      final message = thread.messages[chronologicalIndex];
-                      final previous = chronologicalIndex > 0
-                          ? thread.messages[chronologicalIndex - 1]
+                      final chronoIndex = thread.messages.length - 1 - index;
+                      final message = thread.messages[chronoIndex];
+                      final previous = chronoIndex > 0
+                          ? thread.messages[chronoIndex - 1]
                           : null;
-                      final showDateDivider =
-                          previous == null ||
+                      final showDate = previous == null ||
                           !MessageTimestampFormatter.isSameLocalDay(
                             previous.timestamp,
                             message.timestamp,
                           );
 
                       return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
+                        padding: EdgeInsets.only(bottom: px(3)),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            if (showDateDivider)
+                            if (showDate)
                               _DateDivider(
                                 label:
                                     MessageTimestampFormatter.formatDateDivider(
-                                      message.timestamp,
-                                    ),
+                                  message.timestamp,
+                                ),
                               ),
-                            _buildChatMessageItem(thread, message, now),
+                            _buildChatMessageItem(
+                                context, thread, message, now),
                           ],
                         ),
                       );
@@ -844,53 +759,31 @@ class _InboxTabState extends State<InboxTab> {
                   ),
           ),
           if (thread.contact != null)
-            Container(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 10),
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                border: Border(
-                  top: BorderSide(color: Color(0xFFCBD5E1)),
-                ),
-              ),
-              child: Material(
-                color: const Color(0xFFEEF2F6),
-                borderRadius: BorderRadius.circular(12),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  key: Key('chat_compose_${thread.peerId}'),
-                  onTap: () => widget.onReplyToContact(thread.contact!),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.gesture_rounded,
-                          size: 18,
-                          color: Color(0xFF1D4ED8),
+            Padding(
+              padding: EdgeInsets.fromLTRB(px(3), 0, px(3), px(3)),
+              child: GestureDetector(
+                key: Key('chat_compose_${thread.peerId}'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => widget.onReplyToContact(thread.contact!),
+                child: PixelBox(
+                  shadow: 1,
+                  color: PixelPalette.surface,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'SKETCH TO ${thread.displayName.toUpperCase()}...',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PixelText.label,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Sketch a message to ${thread.displayName}...',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w500,
-                              color: Color(0xFF475569),
-                            ),
-                          ),
-                        ),
-                        const Icon(
-                          Icons.lock_rounded,
-                          size: 15,
-                          color: Color(0xFF059669),
-                        ),
-                      ],
-                    ),
+                      ),
+                      const _SecurityModePill(encrypted: true),
+                    ],
                   ),
                 ),
               ),
@@ -901,15 +794,16 @@ class _InboxTabState extends State<InboxTab> {
   }
 
   Widget _buildChatMessageItem(
+    BuildContext context,
     ChatThread thread,
     Message message,
     DateTime now,
   ) {
+    final px = PixelScale.of(context);
     final myId = widget.session.localUser.id;
     final isOutgoing = message.senderId == myId;
     final authorLabel = isOutgoing ? _localAuthorLabel() : thread.displayName;
-    final cardId =
-        message.id ??
+    final cardId = message.id ??
         '${message.senderId}-${message.timestamp.microsecondsSinceEpoch}';
     final timestampLabel = MessageTimestampFormatter.formatDiscordTimestamp(
       message.timestamp,
@@ -917,122 +811,77 @@ class _InboxTabState extends State<InboxTab> {
     );
     final replyContact = !isOutgoing ? thread.contact : null;
 
-    final card = Material(
-      color: isOutgoing ? const Color(0xFFF8FAFC) : Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(
-          color: isOutgoing
-              ? const Color(0xFF1D4ED8).withValues(alpha: 0.25)
-              : const Color(0xFFCBD5E1),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        key: Key('message_card_$cardId'),
-        onTap: () => _openMessageDetail(thread, message),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CircleAvatar(
-                radius: 16,
-                backgroundColor: isOutgoing
-                    ? const Color(0xFF1D4ED8).withValues(alpha: 0.14)
-                    : const Color(0xFF059669).withValues(alpha: 0.14),
-                child: Text(
-                  authorLabel.characters.first.toUpperCase(),
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: isOutgoing
-                        ? const Color(0xFF1D4ED8)
-                        : const Color(0xFF059669),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+    final card = Align(
+      alignment: isOutgoing ? Alignment.centerRight : Alignment.centerLeft,
+      child: FractionallySizedBox(
+        widthFactor: 0.92,
+        child: GestureDetector(
+          key: Key('message_card_$cardId'),
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _openMessageDetail(thread, message),
+          child: PixelBox(
+            shadow: 2,
+            color: isOutgoing ? PixelPalette.surface : PixelPalette.panel,
+            borderColor:
+                isOutgoing ? PixelPalette.accent : PixelPalette.outline,
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            authorLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: isOutgoing
-                                  ? const Color(0xFF1D4ED8)
-                                  : const Color(0xFF0F172A),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          timestampLabel,
-                          key: Key('message_timestamp_$cardId'),
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: Color(0xFF64748B),
-                          ),
-                        ),
-                        const Spacer(),
-                        const SizedBox(width: 6),
-                        _SecurityModePill(
-                          key: Key(
-                            message.encrypted
-                                ? 'badge_encrypted_$cardId'
-                                : 'badge_nearby_$cardId',
-                          ),
-                          encrypted: message.encrypted,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 160,
-                      child: _DecryptedDrawingView(
-                        session: widget.session,
-                        message: message,
-                        borderRadius: 10,
-                      ),
-                    ),
-                    if (replyContact != null) ...[
-                      const SizedBox(height: 4),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(
-                          key: Key('reply_message_$cardId'),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                          ),
-                          onPressed: () =>
-                              widget.onReplyToContact(replyContact),
-                          icon: const Icon(Icons.reply_rounded, size: 15),
-                          label: Text(
-                            'Reply to ${replyContact.displayName}',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+                    Flexible(
+                      child: Text(
+                        authorLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PixelText.label.copyWith(
+                          color: isOutgoing
+                              ? PixelPalette.accent
+                              : PixelPalette.ink,
                         ),
                       ),
-                    ],
+                    ),
+                    SizedBox(width: px(2)),
+                    Text(
+                      timestampLabel,
+                      key: Key('message_timestamp_$cardId'),
+                      style: PixelText.caption,
+                    ),
+                    const Spacer(),
+                    SizedBox(width: px(2)),
+                    _SecurityModePill(
+                      key: Key(
+                        message.encrypted
+                            ? 'badge_encrypted_$cardId'
+                            : 'badge_nearby_$cardId',
+                      ),
+                      encrypted: message.encrypted,
+                    ),
                   ],
                 ),
-              ),
-            ],
+                SizedBox(height: px(3)),
+                SizedBox(
+                  height: 152,
+                  child: _DecryptedDrawingView(
+                    session: widget.session,
+                    message: message,
+                  ),
+                ),
+                if (replyContact != null) ...[
+                  SizedBox(height: px(3)),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: PixelButton(
+                      key: Key('reply_message_$cardId'),
+                      onPressed: () => widget.onReplyToContact(replyContact),
+                      child: Text(
+                          'REPLY TO ${replyContact.displayName.toUpperCase()}'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1050,31 +899,34 @@ class _InboxTabState extends State<InboxTab> {
   }
 
   Widget _buildDeleteBackground(Alignment alignment) {
-    return Container(
-      alignment: alignment,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-        color: const Color(0xFFE11D48),
-        borderRadius: BorderRadius.circular(14),
+    return PixelBox(
+      shadow: 0,
+      color: PixelPalette.danger,
+      borderColor: PixelPalette.danger,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Align(
+        alignment: alignment,
+        child: Text(
+          'DELETE',
+          style: PixelText.label.copyWith(color: PixelPalette.paper),
+        ),
       ),
-      child: const Icon(Icons.delete_outline_rounded, color: Colors.white),
     );
   }
 }
 
-class _PeerAvatar extends StatelessWidget {
+class _PixelPeerAvatar extends StatelessWidget {
   final String label;
   final bool isNearby;
-  final double radius;
 
-  const _PeerAvatar({
+  const _PixelPeerAvatar({
     required this.label,
     required this.isNearby,
-    required this.radius,
   });
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
     final initial = label.trim().isEmpty
         ? '?'
         : label.trim().characters.first.toUpperCase();
@@ -1082,30 +934,28 @@ class _PeerAvatar extends StatelessWidget {
     return Stack(
       clipBehavior: Clip.none,
       children: [
-        CircleAvatar(
-          radius: radius,
-          backgroundColor: const Color(0xFF1D4ED8).withValues(alpha: 0.12),
-          child: Text(
-            initial,
-            style: TextStyle(
-              fontSize: radius * 0.68,
-              fontWeight: FontWeight.w700,
-              color: const Color(0xFF1D4ED8),
+        PixelBox(
+          shadow: 0,
+          cornerSteps: 0,
+          color: PixelPalette.surface,
+          padding: EdgeInsets.zero,
+          child: SizedBox.square(
+            dimension: px(16),
+            child: Center(
+              child: Text(
+                initial,
+                style: PixelText.label.copyWith(color: PixelPalette.accent),
+              ),
             ),
           ),
         ),
         if (isNearby)
           Positioned(
-            right: -1,
-            bottom: -1,
-            child: Container(
-              width: 11,
-              height: 11,
-              decoration: BoxDecoration(
-                color: const Color(0xFF059669),
-                shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 2),
-              ),
+            right: -px(1),
+            bottom: -px(1),
+            child: ColoredBox(
+              color: PixelPalette.success,
+              child: SizedBox.square(dimension: px(5)),
             ),
           ),
       ],
@@ -1120,24 +970,17 @@ class _DateDivider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
     return Padding(
-      padding: const EdgeInsets.only(top: 4, bottom: 10),
-      child: Row(
-        children: [
-          const Expanded(child: Divider(color: Color(0xFFCBD5E1), height: 1)),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            child: Text(
-              label,
-              style: const TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF64748B),
-              ),
-            ),
-          ),
-          const Expanded(child: Divider(color: Color(0xFFCBD5E1), height: 1)),
-        ],
+      padding: EdgeInsets.only(top: px(1), bottom: px(3)),
+      child: Center(
+        child: PixelBox(
+          shadow: 0,
+          cornerSteps: 0,
+          color: PixelPalette.surface,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          child: Text(label.toUpperCase(), style: PixelText.caption),
+        ),
       ),
     );
   }
@@ -1150,35 +993,20 @@ class _SecurityModePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final fg = encrypted ? const Color(0xFF059669) : const Color(0xFF475569);
-    final bg = encrypted
-        ? const Color(0xFF059669).withValues(alpha: 0.12)
-        : const Color(0xFF64748B).withValues(alpha: 0.10);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            encrypted ? Icons.lock_rounded : Icons.wifi_tethering_rounded,
-            size: 11,
-            color: fg,
-          ),
-          const SizedBox(width: 4),
-          Text(
-            encrypted ? 'Encrypted' : 'Nearby',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: fg,
-            ),
-          ),
-        ],
+    final color = encrypted ? PixelPalette.success : PixelPalette.muted;
+    return PixelBox(
+      shadow: 0,
+      cornerSteps: 0,
+      borderColor: color,
+      color: PixelPalette.paper,
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+      child: Text(
+        encrypted ? 'E2EE' : 'MESH',
+        style: PixelText.caption.copyWith(
+          color: color,
+          fontWeight: FontWeight.w700,
+          fontSize: 10,
+        ),
       ),
     );
   }
@@ -1187,89 +1015,55 @@ class _SecurityModePill extends StatelessWidget {
 class _DecryptedDrawingView extends StatelessWidget {
   final MessengerSession session;
   final Message message;
-  final double borderRadius;
   final bool compactError;
 
   const _DecryptedDrawingView({
     required this.session,
     required this.message,
-    required this.borderRadius,
     this.compactError = false,
   });
 
   @override
   Widget build(BuildContext context) {
     if (!message.encrypted) {
-      return DrawingPreview(
-        rawDrawing: message.drawing,
-        borderRadius: borderRadius,
-      );
+      return DrawingPreview(rawDrawing: message.drawing);
     }
 
     return FutureBuilder<Object>(
       future: session.resolveDrawingPayload(message),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFFFEF2F2),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(
-                color: const Color(0xFFE11D48).withValues(alpha: 0.35),
+          return PixelBox(
+            shadow: 0,
+            cornerSteps: 0,
+            borderColor: PixelPalette.danger,
+            color: PixelPalette.paper,
+            padding: EdgeInsets.all(compactError ? 2 : 5),
+            child: Center(
+              child: Text(
+                compactError
+                    ? 'ERR'
+                    : 'Could not decrypt sketch for this device',
+                textAlign: TextAlign.center,
+                style: PixelText.caption.copyWith(
+                  color: PixelPalette.danger,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-            alignment: Alignment.center,
-            padding: EdgeInsets.all(compactError ? 4 : 12),
-            child: compactError
-                ? const Icon(
-                    Icons.gpp_bad_outlined,
-                    size: 18,
-                    color: Color(0xFFE11D48),
-                  )
-                : const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.gpp_bad_outlined,
-                        size: 18,
-                        color: Color(0xFFE11D48),
-                      ),
-                      SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          'Could not decrypt sketch for this device',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: Color(0xFF9F1239),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
           );
         }
 
         if (!snapshot.hasData) {
-          return Container(
-            decoration: BoxDecoration(
-              color: const Color(0xFFEEF2F6),
-              borderRadius: BorderRadius.circular(borderRadius),
-              border: Border.all(color: const Color(0xFFCBD5E1)),
-            ),
-            alignment: Alignment.center,
-            child: SizedBox(
-              width: compactError ? 16 : 22,
-              height: compactError ? 16 : 22,
-              child: const CircularProgressIndicator(strokeWidth: 2),
-            ),
+          return const PixelBox(
+            shadow: 0,
+            cornerSteps: 0,
+            color: PixelPalette.surface,
+            child: Center(child: Text('...', style: PixelText.caption)),
           );
         }
 
-        return DrawingPreview(
-          rawDrawing: snapshot.data,
-          borderRadius: borderRadius,
-        );
+        return DrawingPreview(rawDrawing: snapshot.data);
       },
     );
   }
