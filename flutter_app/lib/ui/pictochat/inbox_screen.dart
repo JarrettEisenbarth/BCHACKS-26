@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../drawing_model.dart' show kBitmapHeight, kBitmapWidth;
 import '../../message.dart';
+import '../../message_timestamp_formatter.dart';
 import '../../messenger_scope.dart';
 import '../../messenger_session.dart';
 import '../retro_window.dart';
@@ -314,6 +315,99 @@ class _PictoInboxScreenState extends State<PictoInboxScreen> {
     );
   }
 
+  /// Chat-style single-column chain for an open thread: outgoing bubbles on
+  /// the right, incoming on the left, newest at the bottom.
+  Widget _chatChain(
+    MessengerController ctrl,
+    ChatThread thread,
+    bool landscape,
+  ) {
+    final messages = thread.messages.reversed.toList();
+    final myId = ctrl.session.localUser.id;
+    const timestampStyle = TextStyle(
+      fontFamily: 'Minecraft',
+      fontSize: 12,
+      color: PictoPalette.wellBorder,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final padding = landscape
+            ? const EdgeInsets.fromLTRB(12, 8, 12, 8)
+            : const EdgeInsets.fromLTRB(13, 8, 13, 12);
+        const wellInset = 22.0;
+        final bubbleW = (constraints.maxWidth - padding.horizontal) * 0.72;
+        final bodyHeight = landscape
+            ? 120.0
+            : math.max(0.0, bubbleW - wellInset) *
+                kBitmapHeight /
+                kBitmapWidth;
+        return ListView.builder(
+          key: const Key('inbox_windows_list'),
+          reverse: true,
+          padding: padding,
+          itemCount: messages.length,
+          itemBuilder: (context, i) {
+            final message = messages[i];
+            final isOutgoing = message.senderId == myId;
+            final alignment =
+                isOutgoing ? Alignment.centerRight : Alignment.centerLeft;
+            final older = i + 1 < messages.length ? messages[i + 1] : null;
+            final showDivider = older == null ||
+                !MessageTimestampFormatter.isSameLocalDay(
+                  older.timestamp,
+                  message.timestamp,
+                );
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (showDivider)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Center(
+                        child: Text(
+                          MessageTimestampFormatter.formatDateDivider(
+                            message.timestamp,
+                          ),
+                          style: timestampStyle,
+                        ),
+                      ),
+                    ),
+                  Align(
+                    alignment: alignment,
+                    child: SizedBox(
+                      width: bubbleW,
+                      child: _messageWindow(
+                        ctrl,
+                        thread,
+                        message,
+                        bodyHeight,
+                        false,
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: alignment,
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        MessageTimestampFormatter.formatDiscordTimestamp(
+                          message.timestamp,
+                        ),
+                        style: timestampStyle,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Widget _backBar(MessengerController ctrl) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(13, 8, 13, 0),
@@ -353,27 +447,11 @@ class _PictoInboxScreenState extends State<PictoInboxScreen> {
 
     final Widget content;
     if (openThread != null) {
-      final messages = openThread.messages.reversed.toList();
       content = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _backBar(ctrl),
-          Expanded(
-            child: _windowScroller(
-              landscape: landscape,
-              count: messages.length,
-              listKey: const Key('inbox_windows_list'),
-              isMinimized: (i) =>
-                  _minimizedIds.contains(_messageCardId(messages[i])),
-              itemBuilder: (i, bodyH, fill) => _messageWindow(
-                ctrl,
-                openThread,
-                messages[i],
-                bodyH,
-                fill,
-              ),
-            ),
-          ),
+          Expanded(child: _chatChain(ctrl, openThread, landscape)),
         ],
       );
     } else if (threads.isEmpty) {

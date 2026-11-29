@@ -290,7 +290,13 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   @override
   Future<void> deleteMessage(Message message) async {
     if (message.senderId == _localUser.id && !message.encrypted) {
-      await clearActiveUnicast();
+      final recipient = message.recipientId?.trim();
+      if (recipient == null || recipient.isEmpty) {
+        await clearActiveUnicast();
+        return;
+      }
+      _rawMessages.removeWhere((m) => m.id == message.id);
+      notifyListeners();
       return;
     }
     if (message.senderId == _localUser.id && message.batchId != null) {

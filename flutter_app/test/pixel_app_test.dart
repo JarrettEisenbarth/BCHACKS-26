@@ -368,7 +368,7 @@ void main() {
     );
 
     testWidgets(
-      'draw palette swatches, pen popover, and disabled zoom buttons work',
+      'draw palette swatches, pen popover, and zoom buttons work',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(420, 900);
@@ -384,11 +384,19 @@ void main() {
         await tester.tap(find.byKey(const Key('home_draw')));
         await tester.pumpAndSettle();
 
-        // Disabled tools have null onPressed.
-        for (final k in const ['tool_zoom_in', 'tool_zoom_out']) {
-          final btn = tester.widget<RetroButton>(find.byKey(Key(k)));
-          expect(btn.onPressed, isNull, reason: '$k should be disabled');
-        }
+        // Zoom out starts disabled at 1x; zoom in is available.
+        expect(
+          tester
+              .widget<RetroButton>(find.byKey(const Key('tool_zoom_in')))
+              .onPressed,
+          isNotNull,
+        );
+        expect(
+          tester
+              .widget<RetroButton>(find.byKey(const Key('tool_zoom_out')))
+              .onPressed,
+          isNull,
+        );
 
         final canvasCtrl =
             tester.widget<DrawingCanvas>(find.byType(DrawingCanvas)).controller;
@@ -406,10 +414,15 @@ void main() {
 
         await tester.tap(find.byKey(const Key('tool_pen')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('pen_size_Bold')));
+        final slider = find.byKey(const Key('pen_size_slider'));
+        await tester.tapAt(tester.getRect(slider).centerRight - const Offset(1, 0));
         await tester.pumpAndSettle();
-        expect(canvasCtrl.selectedDiameter, kBrushSizes[2].diameter);
-        expect(find.byKey(const Key('pixel_pen_popover')), findsNothing);
+        expect(canvasCtrl.selectedDiameter, kMaxBrushDiameter);
+        await tester.drag(slider, const Offset(-1000, 0));
+        await tester.pumpAndSettle();
+        expect(canvasCtrl.selectedDiameter, kMinBrushDiameter);
+        // Sliding keeps the popover open so you can keep adjusting.
+        expect(find.byKey(const Key('pixel_pen_popover')), findsOneWidget);
       },
     );
 
@@ -543,6 +556,142 @@ void main() {
         await tester.tap(find.byKey(const Key('nav_settings')));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'inbox shows outgoing broadcast copy in peer thread and closing it keeps the active broadcast',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(
+          alice,
+          meshConfig: const MeshConfig(maxHops: 3, devAllowCloudPeers: false),
+        );
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('home_draw')));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const Key('sketch_canvas_surface')),
+          const Offset(90, 70),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('pixel_send')));
+        await tester.pumpAndSettle();
+        expect(session.activeUnicast, isNotNull);
+
+        await session.setNearbyP2pPeers([
+          DiscoveredMeshPeer(
+            userId: bob.id,
+            name: 'Bob',
+            publicKey: bob.user.publicKey,
+            deviceName: 'Pixel 9',
+            hopCount: 1,
+            connectionTypes: const {ConnectionType.bluetooth},
+          ),
+        ]);
+        await tester.pumpAndSettle();
+
+        final wireCopy = session.rawWireMessages.firstWhere(
+          (m) => !m.encrypted && m.recipientId == bob.id,
+        );
+        expect(wireCopy.id, isNotNull);
+
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+
+        final threadTile = find.byKey(Key('inbox_thread_${bob.id}'));
+        expect(threadTile, findsOneWidget);
+        await tester.tap(threadTile);
+        await tester.pumpAndSettle();
+
+        expect(find.text('To @Bob'), findsOneWidget);
+
+        await tester.tap(find.byKey(Key('win_close_${wireCopy.id}')));
+        await tester.pumpAndSettle();
+
+        expect(session.activeUnicast, isNotNull);
+        expect(find.text('Cleared active broadcast'), findsNothing);
+
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'open thread renders chat chain: outgoing right, incoming left, newest at bottom',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        final now = DateTime.now();
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'out-1',
+            senderId: alice.id,
+            recipientId: bob.id,
+            encrypted: false,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now,
+          ),
+        );
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'in-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            encrypted: false,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now.subtract(const Duration(hours: 1)),
+          ),
+        );
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(Key('inbox_thread_${bob.id}')));
+        await tester.pumpAndSettle();
+
+        final outWin = find.byKey(const Key('inbox_window_out-1'));
+        final inWin = find.byKey(const Key('inbox_window_in-1'));
+        expect(outWin, findsOneWidget);
+        expect(inWin, findsOneWidget);
+
+        // Outgoing bubble sits on the right, incoming on the left.
+        expect(
+          tester.getCenter(outWin).dx,
+          greaterThan(tester.getCenter(inWin).dx),
+        );
+        // Newer outgoing renders below the older incoming.
+        expect(
+          tester.getTopLeft(outWin).dy,
+          greaterThan(tester.getTopLeft(inWin).dy),
+        );
+        // Bubbles are narrower than the screen.
+        const screenW = 420.0;
+        expect(tester.getSize(outWin).width, lessThan(screenW * 0.8));
+        expect(tester.getSize(inWin).width, lessThan(screenW * 0.8));
+
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
       },
     );
   });

@@ -128,6 +128,14 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
             _closePenPopover();
             canvas.setEyedropper(!canvas.isEyedropper);
           },
+          onTapZoomIn: () {
+            _closePenPopover();
+            canvas.zoomIn();
+          },
+          onTapZoomOut: () {
+            _closePenPopover();
+            canvas.zoomOut();
+          },
           onTapUndo: () {
             _closePenPopover();
             canvas.undo();
@@ -265,6 +273,8 @@ class _ToolStrip extends StatelessWidget {
   final VoidCallback onLongPressEraser;
   final VoidCallback onTapText;
   final VoidCallback onTapEyedropper;
+  final VoidCallback onTapZoomIn;
+  final VoidCallback onTapZoomOut;
   final VoidCallback onTapUndo;
   final VoidCallback onTapRedo;
 
@@ -276,6 +286,8 @@ class _ToolStrip extends StatelessWidget {
     required this.onLongPressEraser,
     required this.onTapText,
     required this.onTapEyedropper,
+    required this.onTapZoomIn,
+    required this.onTapZoomOut,
     required this.onTapUndo,
     required this.onTapRedo,
   });
@@ -330,7 +342,7 @@ class _ToolStrip extends StatelessWidget {
       _tool(
         key: const Key('tool_zoom_in'),
         label: 'Zoom in',
-        onPressed: null,
+        onPressed: controller.canZoomIn ? onTapZoomIn : null,
         child: const FigmaSvg(
           'assets/figma/tool_zoom_in.svg',
           width: 25.39,
@@ -340,7 +352,7 @@ class _ToolStrip extends StatelessWidget {
       _tool(
         key: const Key('tool_zoom_out'),
         label: 'Zoom out',
-        onPressed: null,
+        onPressed: controller.canZoomOut ? onTapZoomOut : null,
         child: const FigmaSvg(
           'assets/figma/tool_zoom_out.svg',
           width: 26.10,
@@ -400,7 +412,7 @@ class _ToolStrip extends StatelessWidget {
 }
 
 /// Bevelled popover opened by tapping the Pen tool again while active:
-/// lets the user pick brush size (Fine/Medium/Bold) and ink color.
+/// lets the user pick brush size (slider) and ink color.
 class _PenPopover extends StatelessWidget {
   final DrawingCanvasController controller;
   final VoidCallback onPicked;
@@ -434,38 +446,7 @@ class _PenPopover extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            Row(
-              children: [
-                for (var i = 0; i < kBrushSizes.length; i++) ...[
-                  if (i > 0) const SizedBox(width: 4),
-                  Expanded(
-                    child: SizedBox(
-                      height: 34,
-                      child: RetroButton(
-                        key: Key('pen_size_${kBrushSizes[i].label}'),
-                        selected:
-                            controller.selectedDiameter == kBrushSizes[i].diameter,
-                        outlineWidth: 2.0,
-                        lightWidth: 1.8,
-                        darkWidth: 1.8,
-                        onPressed: () {
-                          controller.selectDiameter(kBrushSizes[i].diameter);
-                          onPicked();
-                        },
-                        child: Text(
-                          kBrushSizes[i].label.toUpperCase(),
-                          style: const TextStyle(
-                            fontFamily: 'Minecraft',
-                            fontSize: 10,
-                            color: PictoPalette.outline,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            _BrushSizeSlider(controller: controller),
             const SizedBox(height: 8),
             const Text(
               'COLOR',
@@ -508,6 +489,101 @@ class _PenPopover extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Drag or tap from tiny (left) to big (right). Snaps to whole bitmap pixels
+/// and shows a live dot of the current brush.
+class _BrushSizeSlider extends StatelessWidget {
+  final DrawingCanvasController controller;
+
+  const _BrushSizeSlider({required this.controller});
+
+  static const double _thumbWidth = 12;
+  static const double _previewBox = 28;
+
+  void _update(double dx, double width) {
+    final travel = width - _thumbWidth;
+    final t = ((dx - _thumbWidth / 2) / travel).clamp(0.0, 1.0);
+    final d = kMinBrushDiameter + t * (kMaxBrushDiameter - kMinBrushDiameter);
+    controller.selectDiameter(d.roundToDouble());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = controller.selectedDiameter
+        .clamp(kMinBrushDiameter, kMaxBrushDiameter);
+    final t = (d - kMinBrushDiameter) / (kMaxBrushDiameter - kMinBrushDiameter);
+    final ink = controller.isEraser
+        ? PictoPalette.outline
+        : controller.selectedColor;
+    final dotSize = _previewBox * d / kMaxBrushDiameter;
+
+    return Row(
+      children: [
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final w = constraints.maxWidth;
+              return GestureDetector(
+                key: const Key('pen_size_slider'),
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (e) => _update(e.localPosition.dx, w),
+                onHorizontalDragStart: (e) => _update(e.localPosition.dx, w),
+                onHorizontalDragUpdate: (e) => _update(e.localPosition.dx, w),
+                child: SizedBox(
+                  height: 30,
+                  child: Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      Positioned(
+                        left: _thumbWidth / 2,
+                        right: _thumbWidth / 2,
+                        child: Container(
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: PictoPalette.well,
+                            border: Border.all(
+                              color: PictoPalette.wellBorder,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: t * (w - _thumbWidth),
+                        child: const SizedBox(
+                          width: _thumbWidth,
+                          height: 24,
+                          child: RetroBevel(
+                            outlineWidth: 2.0,
+                            lightWidth: 1.6,
+                            darkWidth: 1.6,
+                            child: SizedBox.expand(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        SizedBox.square(
+          dimension: _previewBox,
+          child: Center(
+            child: Container(
+              key: const Key('pen_size_preview'),
+              width: math.max(2, dotSize),
+              height: math.max(2, dotSize),
+              decoration: BoxDecoration(color: ink, shape: BoxShape.circle),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
