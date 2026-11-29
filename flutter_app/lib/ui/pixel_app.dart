@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../messenger_scope.dart';
 import '../messenger_session.dart';
+import '../sound_effects.dart';
 import 'pictochat/bottom_menu.dart';
 import 'pictochat/draw_screen.dart';
 import 'pictochat/home_screen.dart';
@@ -79,14 +80,20 @@ class _PixelAppScreenState extends State<PixelAppScreen>
     super.dispose();
   }
 
+  /// Nav button press (bottom menu, home DRAW/INBOX).
+  void _navPress(PictoScreen next) {
+    SoundEffects.play(Sfx.openHoldLow);
+    _go(next);
+  }
+
   void _go(PictoScreen next) {
     if (_screen == next) {
-      if (_recipientOpen) setState(() => _recipientOpen = false);
+      _setRecipientOpen(false, silent: true);
       return;
     }
     final forward = next.index >= _screen.index;
+    _setRecipientOpen(false, silent: true);
     setState(() {
-      _recipientOpen = false;
       _transitionEdge = forward ? PixelEdge.right : PixelEdge.left;
       _screen = next;
     });
@@ -94,9 +101,13 @@ class _PixelAppScreenState extends State<PixelAppScreen>
     _transitionCtrl.forward(from: 0);
   }
 
-  void _toggleRecipientSheet() {
-    setState(() => _recipientOpen = !_recipientOpen);
+  void _setRecipientOpen(bool open, {bool silent = false}) {
+    if (_recipientOpen == open) return;
+    if (!silent) SoundEffects.play(open ? Sfx.open : Sfx.close);
+    setState(() => _recipientOpen = open);
   }
+
+  void _toggleRecipientSheet() => _setRecipientOpen(!_recipientOpen);
 
   void _showToast(String text) {
     _toastTimer?.cancel();
@@ -124,7 +135,7 @@ class _PixelAppScreenState extends State<PixelAppScreen>
       current: _screen,
       unreadCount: unread,
       direction: landscape ? Axis.vertical : Axis.horizontal,
-      onSelect: _go,
+      onSelect: _navPress,
     );
 
     final transitionProgress = CurvedAnimation(
@@ -150,7 +161,7 @@ class _PixelAppScreenState extends State<PixelAppScreen>
                   index: _screen.index,
                   children: [
                     PictoHomeScreen(
-                      onNavigate: _go,
+                      onNavigate: _navPress,
                       bottomMenu: bottomMenu,
                     ),
                     PictoDrawScreen(
@@ -190,9 +201,9 @@ class _PixelAppScreenState extends State<PixelAppScreen>
               edge: PixelEdge.top,
               steps: _steps,
               duration: _duration,
-              onDismiss: () => setState(() => _recipientOpen = false),
+              onDismiss: () => _setRecipientOpen(false),
               child: PictoRecipientSheet(
-                onClose: () => setState(() => _recipientOpen = false),
+                onClose: () => _setRecipientOpen(false),
               ),
             ),
             IgnorePointer(
