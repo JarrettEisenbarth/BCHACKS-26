@@ -43,6 +43,7 @@ class DeviceSection extends StatelessWidget {
             const SizedBox(width: 8),
             RetroTextButton(
               key: const Key('save_name_button'),
+              tone: RetroTone.primary,
               label: 'SAVE',
               onPressed: () async {
                 await ctrl.saveDisplayName();
@@ -93,7 +94,7 @@ class DeviceSection extends StatelessWidget {
         RetroTextButton(
           key: const Key('reset_identity_button'),
           label: 'RESET IDENTITY',
-          labelColor: PictoPalette.danger,
+          tone: RetroTone.danger,
           onPressed: () async {
             final confirmed = await showRetroDialog<bool>(
               context,
@@ -112,16 +113,14 @@ class DeviceSection extends StatelessWidget {
                     children: [
                       RetroTextButton(
                         label: 'CANCEL',
-                        onPressed: () =>
-                            Navigator.of(dialogContext).pop(false),
+                        onPressed: () => Navigator.of(dialogContext).pop(false),
                       ),
                       const SizedBox(width: 8),
                       RetroTextButton(
                         key: const Key('confirm_reset_identity_button'),
                         label: 'RESET',
-                        labelColor: PictoPalette.danger,
-                        onPressed: () =>
-                            Navigator.of(dialogContext).pop(true),
+                        tone: RetroTone.danger,
+                        onPressed: () => Navigator.of(dialogContext).pop(true),
                       ),
                     ],
                   ),
@@ -170,7 +169,8 @@ class RadioSection extends StatelessWidget {
             RetroTextButton(
               key: const Key('sync_active_switch'),
               label: session.isSyncActive ? 'ON' : 'OFF',
-              selected: session.isSyncActive,
+              tone:
+                  session.isSyncActive ? RetroTone.success : RetroTone.neutral,
               onPressed: () => session.setSyncActive(!session.isSyncActive),
             ),
           ],
@@ -194,7 +194,9 @@ class RadioSection extends StatelessWidget {
               RetroTextButton(
                 key: const Key('dev_cloud_peers_switch'),
                 label: session.includeCloudPeersForDev ? 'ON' : 'OFF',
-                selected: session.includeCloudPeersForDev,
+                tone: session.includeCloudPeersForDev
+                    ? RetroTone.success
+                    : RetroTone.neutral,
                 onPressed: () => session.setIncludeCloudPeersForDev(
                   !session.includeCloudPeersForDev,
                 ),
@@ -313,6 +315,7 @@ class _ContactRow extends StatelessWidget {
           children: [
             RetroTextButton(
               key: Key('address_contact_${contact.userId}'),
+              tone: RetroTone.primary,
               label: 'DRAW',
               onPressed: onDraw,
             ),
@@ -326,7 +329,7 @@ class _ContactRow extends StatelessWidget {
             RetroTextButton(
               key: Key('remove_contact_${contact.userId}'),
               label: 'REMOVE',
-              labelColor: PictoPalette.danger,
+              tone: RetroTone.danger,
               onPressed: onRemove,
             ),
           ],
@@ -393,6 +396,7 @@ class _NicknameDialogBodyState extends State<_NicknameDialogBody> {
             const SizedBox(width: 8),
             RetroTextButton(
               key: const Key('save_nickname_button'),
+              tone: RetroTone.primary,
               label: 'SAVE',
               onPressed: () => Navigator.of(context).pop(_controller.text),
             ),

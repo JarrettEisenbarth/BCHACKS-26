@@ -150,6 +150,8 @@ class RetroButton extends StatefulWidget {
   final double lightWidth;
   final double darkWidth;
   final Color faceColor;
+  final Color lightColor;
+  final Color darkColor;
   final EdgeInsetsGeometry padding;
   final String? semanticLabel;
 
@@ -163,6 +165,8 @@ class RetroButton extends StatefulWidget {
     this.lightWidth = 2.0,
     this.darkWidth = 2.0,
     this.faceColor = PictoPalette.face,
+    this.lightColor = PictoPalette.bevelLight,
+    this.darkColor = PictoPalette.bevelDark,
     this.padding = EdgeInsets.zero,
     this.semanticLabel,
   });
@@ -203,6 +207,8 @@ class _RetroButtonState extends State<RetroButton> {
           lightWidth: widget.lightWidth,
           darkWidth: widget.darkWidth,
           faceColor: widget.faceColor,
+          lightColor: widget.lightColor,
+          darkColor: widget.darkColor,
           pressed: pressed,
           padding: widget.padding,
           child: Center(

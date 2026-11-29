@@ -7,12 +7,31 @@ import '../pixel_theme.dart';
 import '../retro_bevel.dart';
 import '../retro_window.dart';
 
-/// Small Dogica-labelled retro button (the viewer's REPLY proportions).
+/// What a button does, which sets its face color.
+enum RetroTone {
+  neutral(PictoPalette.face, PictoPalette.bevelLight, PictoPalette.bevelDark,
+      PictoPalette.outline),
+  primary(PictoPalette.titleBar, Color(0xFF3FA3B8), Color(0xFF00404F),
+      PictoPalette.white),
+  success(PictoPalette.success, Color(0xFF4CC79F), Color(0xFF03513A),
+      PictoPalette.white),
+  danger(PictoPalette.danger, Color(0xFFF47A93), Color(0xFF8E1031),
+      PictoPalette.white);
+
+  final Color face;
+  final Color light;
+  final Color dark;
+  final Color label;
+
+  const RetroTone(this.face, this.light, this.dark, this.label);
+}
+
+/// Small labelled retro button (the viewer's REPLY proportions).
 class RetroTextButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final bool selected;
-  final Color? labelColor;
+  final RetroTone tone;
   final double height;
 
   const RetroTextButton({
@@ -20,7 +39,7 @@ class RetroTextButton extends StatelessWidget {
     required this.label,
     required this.onPressed,
     this.selected = false,
-    this.labelColor,
+    this.tone = RetroTone.neutral,
     this.height = 36,
   });
 
@@ -33,13 +52,15 @@ class RetroTextButton extends StatelessWidget {
         lightWidth: 2.0,
         darkWidth: 2.0,
         selected: selected,
+        faceColor: tone.face,
+        lightColor: tone.light,
+        darkColor: tone.dark,
         onPressed: onPressed,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         child: Text(
           label,
-          style: labelColor == null
-              ? PictoText.smallButton
-              : PictoText.smallButton.copyWith(color: labelColor),
+          textAlign: TextAlign.center,
+          style: PictoText.smallButton.copyWith(color: tone.label),
         ),
       ),
     );
@@ -60,19 +81,12 @@ class RetroTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
         color: color,
         border: Border.all(color: PictoPalette.outline, width: 1.5),
       ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontFamily: 'Minecraft',
-          fontSize: 9.5,
-          color: PictoPalette.white,
-        ),
-      ),
+      child: Text(label, style: PictoText.tag),
     );
   }
 }

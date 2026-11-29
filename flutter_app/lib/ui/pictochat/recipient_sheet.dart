@@ -149,7 +149,7 @@ class _MeshRow extends StatelessWidget {
                 key: const Key('pixel_clear_unicast'),
                 label: 'STOP',
                 height: 30,
-                labelColor: PictoPalette.danger,
+                tone: RetroTone.danger,
                 onPressed: ctrl.clearActiveUnicast,
               ),
             ],

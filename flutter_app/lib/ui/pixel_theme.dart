@@ -87,9 +87,20 @@ abstract final class PictoText {
     height: 1.25,
   );
   static const smallButton = TextStyle(
-    fontFamily: 'Dogica',
-    fontSize: 12,
+    fontFamily: 'Minecraft',
+    fontSize: 15,
+    letterSpacing: 0.6,
     color: PictoPalette.outline,
+    height: 1.0,
+    leadingDistribution: TextLeadingDistribution.even,
+  );
+  static const tag = TextStyle(
+    fontFamily: 'Minecraft',
+    fontSize: 12,
+    letterSpacing: 0.4,
+    color: PictoPalette.white,
+    height: 1.0,
+    leadingDistribution: TextLeadingDistribution.even,
   );
   static const logo = TextStyle(
     fontFamily: 'Redaction50',
