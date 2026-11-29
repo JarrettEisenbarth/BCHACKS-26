@@ -33,6 +33,9 @@ class ChatThread {
     required this.unreadCount,
   });
 
+  String get handle =>
+      displayName.startsWith('@') ? displayName : '@$displayName';
+
   Message? get latestMessage => messages.isEmpty ? null : messages.last;
 }
 

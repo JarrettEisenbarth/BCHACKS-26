@@ -141,10 +141,21 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('nav_inbox_badge')), findsOneWidget);
 
-        // Open Inbox via bottom menu -> marks message seen & shows "From Bob".
+        // Inbox lists one thread per person and leaves the sketch unread.
         await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
-        expect(find.text('From Bob'), findsOneWidget);
+        expect(find.byKey(Key('inbox_thread_${bob.id}')), findsOneWidget);
+        expect(find.text('@Bob'), findsOneWidget);
+        expect(
+          find.byKey(Key('inbox_thread_badge_${bob.id}')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('nav_inbox_badge')), findsOneWidget);
+
+        // Opening the thread marks it seen and shows the sketch window.
+        await tester.tap(find.byKey(Key('inbox_thread_${bob.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('From @Bob'), findsOneWidget);
         expect(find.byKey(const Key('nav_inbox_badge')), findsNothing);
 
         // Maximize -> viewer with NEARBY badge + REPLY button.
@@ -155,10 +166,10 @@ void main() {
           findsOneWidget,
         );
 
-        // Reply -> switches to Draw addressed to "Bob" (no @).
+        // Reply -> switches to Draw addressed to "@Bob".
         await tester.tap(find.byKey(const Key('reply_message_bob-intro-1')));
         await tester.pumpAndSettle();
-        expect(find.text('Bob'), findsOneWidget);
+        expect(find.text('@Bob'), findsOneWidget);
 
         await tester.drag(
           find.byKey(const Key('sketch_canvas_surface')),
@@ -196,9 +207,9 @@ void main() {
         await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
 
-        // Both our own sent message ("To Bob") and received ("From Bob") appear.
-        expect(find.text('To Bob'), findsOneWidget);
-        expect(find.text('From Bob'), findsWidgets);
+        // Both our own sent message ("To @Bob") and received ("From @Bob") appear.
+        expect(find.text('To @Bob'), findsOneWidget);
+        expect(find.text('From @Bob'), findsWidgets);
 
         await tester.tap(find.byKey(const Key('win_max_bob-e2ee-2')));
         await tester.pumpAndSettle();
@@ -240,6 +251,8 @@ void main() {
 
         await tester.tap(find.byKey(const Key('home_inbox')));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(Key('inbox_thread_${bob.id}')));
+        await tester.pumpAndSettle();
 
         final windowFinder = find.byKey(const Key('inbox_window_msg-1'));
         expect(windowFinder, findsOneWidget);
@@ -256,6 +269,48 @@ void main() {
         await tester.pumpAndSettle();
         expect(windowFinder, findsNothing);
         expect(find.byKey(const Key('inbox_empty_window')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'inbox grid row matches heights when one title wraps',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final longName =
+            await LocalUser.generate(name: 'Bartholomew Montgomery');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        for (final sender in [bob, longName]) {
+          await session.simulateIncomingMessage(
+            Message(
+              id: 'grid-${sender.id}',
+              senderId: sender.id,
+              recipientId: alice.id,
+              senderName: sender.user.name,
+              senderPublicKey: sender.user.publicKey,
+              drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_inbox')));
+        await tester.pumpAndSettle();
+
+        final shortTile = find.byKey(Key('inbox_thread_${bob.id}'));
+        final longTile = find.byKey(Key('inbox_thread_${longName.id}'));
+        expect(tester.getTopLeft(shortTile).dy, tester.getTopLeft(longTile).dy);
+        expect(
+          tester.getSize(shortTile).height,
+          tester.getSize(longTile).height,
+        );
       },
     );
 
@@ -282,19 +337,23 @@ void main() {
           expect(btn.onPressed, isNull, reason: '$k should be disabled');
         }
 
-        // Tap red palette swatch (index 2).
-        await tester.tap(find.byKey(const Key('palette_swatch_2')));
-        await tester.pump();
         final canvasCtrl = tester
             .widget<DrawingCanvas>(find.byType(DrawingCanvas))
             .controller;
-        expect(canvasCtrl.selectedColor, kSketchInkPalette[2]);
 
-        // Tap active pen button -> opens popover with sizes & colors.
+        // Pen popover is the only color picker.
         await tester.tap(find.byKey(const Key('tool_pen')));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('pixel_pen_popover')), findsOneWidget);
+        expect(find.byKey(const Key('palette_swatch_2')), findsNothing);
 
+        await tester.tap(find.byKey(const Key('pen_popover_swatch_2')));
+        await tester.pumpAndSettle();
+        expect(canvasCtrl.selectedColor, kSketchInkPalette[2]);
+        expect(find.byKey(const Key('pixel_pen_popover')), findsNothing);
+
+        await tester.tap(find.byKey(const Key('tool_pen')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('pen_size_Bold')));
         await tester.pumpAndSettle();
         expect(canvasCtrl.selectedDiameter, kBrushSizes[2].diameter);

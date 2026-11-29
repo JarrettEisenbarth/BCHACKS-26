@@ -48,7 +48,9 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
     final hasUnicast = session.activeUnicast != null;
     final peers = session.nearbyPeers.length;
     final targetLabel = recipient != null
-        ? recipient.displayName
+        ? (recipient.displayName.startsWith('@')
+            ? recipient.displayName
+            : '@${recipient.displayName}')
         : (hasUnicast ? 'Broadcast ($peers)' : 'Mesh ($peers)');
 
     final usernameButton = GestureDetector(
@@ -58,11 +60,20 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
         _closePenPopover();
         widget.onTapRecipient();
       },
-      child: Text(
-        targetLabel,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: PictoText.handle,
+      child: RetroBevel(
+        outlineWidth: 2.2,
+        lightWidth: 2.0,
+        darkWidth: 2.0,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        child: SizedBox(
+          width: double.infinity,
+          child: Text(
+            targetLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: PictoText.handle,
+          ),
+        ),
       ),
     );
 
@@ -85,7 +96,7 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
         final canSend = canvas.hasContent && !ctrl.isSending;
         final sendLabel = ctrl.isSending
             ? '...'
-            : (recipient == null && hasUnicast ? 'REPLACE' : 'SEND');
+            : (recipient == null && hasUnicast ? 'BROADCAST' : 'SEND');
 
         final toolbar = _ToolStrip(
           controller: canvas,
@@ -128,37 +139,29 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
             color: PictoPalette.white,
             border: Border.all(color: PictoPalette.outline, width: 2.76),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          child: Stack(
             children: [
-              Expanded(
-                child: Stack(
-                  children: [
-                    Positioned.fill(
-                      child: Listener(
-                        onPointerDown: (_) => _closePenPopover(),
-                        child: DrawingCanvas(
-                          controller: canvas,
-                          adaptiveOrientation: true,
-                          showToolbar: false,
-                          fullBleed: true,
-                          showDrawHereGuide: true,
-                        ),
-                      ),
-                    ),
-                    if (_penPopoverOpen)
-                      Positioned(
-                        left: 6,
-                        top: 6,
-                        child: _PenPopover(
-                          controller: canvas,
-                          onPicked: _closePenPopover,
-                        ),
-                      ),
-                  ],
+              Positioned.fill(
+                child: Listener(
+                  onPointerDown: (_) => _closePenPopover(),
+                  child: DrawingCanvas(
+                    controller: canvas,
+                    adaptiveOrientation: true,
+                    showToolbar: false,
+                    fullBleed: true,
+                    showDrawHereGuide: true,
+                  ),
                 ),
               ),
-              _PaletteStrip(controller: canvas),
+              if (_penPopoverOpen)
+                Positioned(
+                  left: 6,
+                  top: 6,
+                  child: _PenPopover(
+                    controller: canvas,
+                    onPicked: _closePenPopover,
+                  ),
+                ),
             ],
           ),
         );
@@ -388,55 +391,6 @@ class _ToolStrip extends StatelessWidget {
       onPressed: onPressed,
       onLongPress: onLongPress,
       child: FittedBox(fit: BoxFit.scaleDown, child: child),
-    );
-  }
-}
-
-/// 14-color ink strip pinned to the bottom of the canvas frame (Figma `palette`
-/// `40:14046`).
-class _PaletteStrip extends StatelessWidget {
-  final DrawingCanvasController controller;
-
-  const _PaletteStrip({required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    final selectedIdx = controller.selectedInkIndex;
-    return SizedBox(
-      height: 53,
-      child: RetroBevel(
-        outlineWidth: 2.58,
-        lightWidth: 2.8,
-        darkWidth: 2.8,
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8.5),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < kSketchInkPalette.length; i++) ...[
-              if (i > 0) const SizedBox(width: 3),
-              Expanded(
-                child: GestureDetector(
-                  key: Key('palette_swatch_$i'),
-                  onTap: () => controller.selectColor(kSketchInkPalette[i]),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: kSketchInkPalette[i],
-                      border: Border.all(
-                        color: (!controller.isEraser && selectedIdx == i + 1)
-                            ? PictoPalette.outline
-                            : PictoPalette.wellBorder,
-                        width: (!controller.isEraser && selectedIdx == i + 1)
-                            ? 3.2
-                            : 2.2,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
     );
   }
 }

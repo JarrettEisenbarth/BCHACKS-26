@@ -64,8 +64,8 @@ abstract final class PictoText {
   );
   static const winTitle = TextStyle(
     fontFamily: 'Minecraft',
-    fontSize: 9.56,
-    letterSpacing: 0.67,
+    fontSize: 16,
+    letterSpacing: 1.0,
     color: PictoPalette.white,
     height: 1.2,
   );
