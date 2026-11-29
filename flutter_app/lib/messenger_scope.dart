@@ -261,6 +261,15 @@ class MessengerController extends ChangeNotifier {
     ];
 
     threads.sort((a, b) {
+      final ia = a.latestIncomingMessage;
+      final ib = b.latestIncomingMessage;
+      if (ia != null && ib != null) {
+        final cmp = ib.timestamp.compareTo(ia.timestamp);
+        if (cmp != 0) return cmp;
+        return a.peerId.compareTo(b.peerId);
+      }
+      if (ia != null) return -1;
+      if (ib != null) return 1;
       final ta = a.latestMessage?.timestamp;
       final tb = b.latestMessage?.timestamp;
       if (ta != null && tb != null) {

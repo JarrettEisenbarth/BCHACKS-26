@@ -792,6 +792,101 @@ void main() {
     );
 
     testWidgets(
+      'inbox orders threads by incoming activity, outgoing-only threads last',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 1400);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final carol = await LocalUser.generate(name: 'Carol');
+        final dave = await LocalUser.generate(name: 'Dave');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        final now = DateTime.now();
+
+        // Dave: incoming only, at T-2h.
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'in-dave-1',
+            senderId: dave.id,
+            recipientId: alice.id,
+            encrypted: false,
+            senderName: 'Dave',
+            senderPublicKey: dave.user.publicKey,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now.subtract(const Duration(hours: 2)),
+          ),
+        );
+        // Bob: incoming at T-1h, plus a newer outgoing at T.
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'in-bob-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            encrypted: false,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now.subtract(const Duration(hours: 1)),
+          ),
+        );
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'out-bob-1',
+            senderId: alice.id,
+            recipientId: bob.id,
+            encrypted: false,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now,
+          ),
+        );
+        // Carol: outgoing only, at T+1h. Newest message in the inbox.
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'out-carol-1',
+            senderId: alice.id,
+            recipientId: carol.id,
+            encrypted: false,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now.add(const Duration(hours: 1)),
+          ),
+        );
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+
+        final bobTile = find.byKey(Key('inbox_thread_${bob.id}'));
+        final daveTile = find.byKey(Key('inbox_thread_${dave.id}'));
+        final carolTile = find.byKey(Key('inbox_thread_${carol.id}'));
+        expect(bobTile, findsOneWidget);
+        expect(daveTile, findsOneWidget);
+        expect(carolTile, findsOneWidget);
+
+        final bobPos = tester.getTopLeft(bobTile);
+        final davePos = tester.getTopLeft(daveTile);
+        final carolPos = tester.getTopLeft(carolTile);
+
+        // Both Bob and Dave have incoming, so they share the first row of the
+        // two-column grid; Bob's newer incoming puts him left of Dave.
+        expect(bobPos.dy, davePos.dy);
+        expect(bobPos.dx, lessThan(davePos.dx));
+        // Carol never sent anything, so she's on a lower row despite having
+        // the newest message in the inbox.
+        expect(bobPos.dy, lessThan(carolPos.dy));
+        expect(davePos.dy, lessThan(carolPos.dy));
+
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
       'inbox overview thread previews the latest incoming sketch, not your own',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;
