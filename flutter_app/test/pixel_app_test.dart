@@ -51,7 +51,7 @@ void main() {
 
         expect(session.activeUnicast, isNotNull);
         expect(
-          find.text('Main unicast set — broadcasting to new peers'),
+          find.text('Main unicast set — broadcasting to all new peers'),
           findsOneWidget,
         );
         expect(find.text('INTRO · 0'), findsOneWidget);

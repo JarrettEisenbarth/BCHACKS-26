@@ -1,10 +1,9 @@
 import 'package:ditto_live/ditto_live.dart' show ConnectionType;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../address_book_store.dart';
 import '../mesh_peer_resolver.dart';
-import '../messenger_session.dart';
+import '../messenger_scope.dart';
 import '../ui/pixel_box.dart';
 import '../ui/pixel_theme.dart';
 import 'address_book_tab.dart';
@@ -15,55 +14,52 @@ Future<bool> showPixelResetIdentityDialog(BuildContext context) async {
     context: context,
     builder: (dialogContext) {
       final px = PixelScale.of(dialogContext);
-      return DefaultTextStyle(
-        style: PixelText.body,
-        child: Material(
-          type: MaterialType.transparency,
-          child: Center(
-            child: Padding(
-              padding: EdgeInsets.all(px(6)),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
-                child: PixelBox(
-                  shadow: 3,
-                  borderColor: PixelPalette.danger,
-                  padding: const EdgeInsets.all(6),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text('RESET IDENTITY?', style: PixelText.title),
-                      SizedBox(height: px(3)),
-                      const Text(
-                        'Generates a new User ID and X25519 key pair and clears your local Address Book.',
-                        style: PixelText.body,
-                      ),
-                      SizedBox(height: px(5)),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        children: [
-                          PixelButton(
-                            onPressed: () =>
-                                Navigator.of(dialogContext).pop(false),
-                            child: const Text('CANCEL'),
-                          ),
-                          SizedBox(width: px(3)),
-                          PixelButton(
-                            key: const Key('confirm_reset_identity_button'),
-                            color: PixelPalette.danger,
-                            onPressed: () =>
-                                Navigator.of(dialogContext).pop(true),
-                            child: Text(
-                              'RESET',
-                              style: PixelText.label.copyWith(
-                                color: PixelPalette.paper,
-                              ),
+      return Material(
+        type: MaterialType.transparency,
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.all(px(6)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: PixelBox(
+                shadow: 3,
+                borderColor: PixelPalette.danger,
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('RESET IDENTITY?', style: PixelText.title),
+                    SizedBox(height: px(3)),
+                    const Text(
+                      'Generates a new User ID and X25519 key pair and clears your local Address Book.',
+                      style: PixelText.body,
+                    ),
+                    SizedBox(height: px(5)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        PixelButton(
+                          onPressed: () =>
+                              Navigator.of(dialogContext).pop(false),
+                          child: const Text('CANCEL'),
+                        ),
+                        SizedBox(width: px(3)),
+                        PixelButton(
+                          key: const Key('confirm_reset_identity_button'),
+                          color: PixelPalette.danger,
+                          onPressed: () =>
+                              Navigator.of(dialogContext).pop(true),
+                          child: Text(
+                            'RESET',
+                            style: PixelText.label.copyWith(
+                              color: PixelPalette.paper,
                             ),
                           ),
-                        ],
-                      ),
-                    ],
-                  ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -76,24 +72,11 @@ Future<bool> showPixelResetIdentityDialog(BuildContext context) async {
 }
 
 /// Mesh tab combining Address Book, nearby peers, device identity, and sync
-/// settings in the Pixel UI style.
+/// settings in the Pixel UI style, backed by [MessengerScope].
 class MeshTab extends StatelessWidget {
-  final MessengerSession session;
-  final TextEditingController nameController;
-  final ValueChanged<ContactEntry> onComposeToContact;
-  final ValueChanged<ContactEntry> onContactRemoved;
-  final VoidCallback onResetIdentity;
-  final void Function(String text) showSnack;
+  final ValueChanged<ContactEntry>? onCompose;
 
-  const MeshTab({
-    super.key,
-    required this.session,
-    required this.nameController,
-    required this.onComposeToContact,
-    required this.onContactRemoved,
-    required this.onResetIdentity,
-    required this.showSnack,
-  });
+  const MeshTab({super.key, this.onCompose});
 
   @override
   Widget build(BuildContext context) {
@@ -103,52 +86,21 @@ class MeshTab extends StatelessWidget {
       key: const Key('mesh_scroll_view'),
       padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(8)),
       children: [
-        AddressBookCard(
-          contacts: session.contacts,
-          onComposeToContact: onComposeToContact,
-          onRenameContact: (contact, nickname) async {
-            await session.renameContact(contact.userId, nickname);
-            if (!context.mounted) return;
-            showSnack('Updated contact');
-          },
-          onRemoveContact: (contact) async {
-            await session.removeContact(contact.userId);
-            if (!context.mounted) return;
-            onContactRemoved(contact);
-            showSnack('Removed ${contact.displayName}');
-          },
-        ),
+        AddressBookCard(onCompose: onCompose),
         gap,
-        NearbyPeersCard(
-          peers: session.nearbyPeers,
-          maxHops: session.meshConfig.maxHops,
-        ),
+        const NearbyPeersCard(),
         gap,
-        ThisDeviceCard(
-          session: session,
-          nameController: nameController,
-          showSnack: showSnack,
-        ),
+        const ThisDeviceCard(),
         gap,
-        SyncSettingsCard(
-          session: session,
-          onResetIdentity: onResetIdentity,
-        ),
+        const SyncSettingsCard(),
       ],
     );
   }
 }
 
-/// Pixel card listing discovered mesh peers within [maxHops].
+/// Pixel card listing discovered mesh peers within `maxHops`.
 class NearbyPeersCard extends StatelessWidget {
-  final List<DiscoveredMeshPeer> peers;
-  final int maxHops;
-
-  const NearbyPeersCard({
-    super.key,
-    required this.peers,
-    required this.maxHops,
-  });
+  const NearbyPeersCard({super.key});
 
   static String _transportLabel(ConnectionType type) => switch (type) {
         ConnectionType.bluetooth => 'BLE',
@@ -160,7 +112,11 @@ class NearbyPeersCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final session = MessengerScope.of(context).session;
+    final peers = session.nearbyPeers;
+    final maxHops = session.meshConfig.maxHops;
     final px = PixelScale.of(context);
+
     return PixelBox(
       shadow: 2,
       padding: const EdgeInsets.all(5),
@@ -265,21 +221,13 @@ class NearbyPeersCard extends StatelessWidget {
 
 /// Pixel card for local display name, User ID copy, and X25519 key status.
 class ThisDeviceCard extends StatelessWidget {
-  final MessengerSession session;
-  final TextEditingController nameController;
-  final void Function(String text) showSnack;
-
-  const ThisDeviceCard({
-    super.key,
-    required this.session,
-    required this.nameController,
-    required this.showSnack,
-  });
+  const ThisDeviceCard({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final ctrl = MessengerScope.of(context);
+    final user = ctrl.session.localUser.user;
     final px = PixelScale.of(context);
-    final user = session.localUser.user;
 
     return PixelBox(
       shadow: 2,
@@ -301,7 +249,7 @@ class ThisDeviceCard extends StatelessWidget {
                   ),
                   child: TextField(
                     key: const Key('display_name_field'),
-                    controller: nameController,
+                    controller: ctrl.nameController,
                     textInputAction: TextInputAction.done,
                     maxLength: MeshPeerResolver.maxDisplayNameChars,
                     style: PixelText.body,
@@ -319,10 +267,10 @@ class ThisDeviceCard extends StatelessWidget {
                 key: const Key('save_name_button'),
                 color: PixelPalette.accent,
                 onPressed: () async {
-                  await session.updateDisplayName(nameController.text);
-                  if (!context.mounted) return;
-                  FocusScope.of(context).unfocus();
-                  showSnack('Saved display name');
+                  await ctrl.saveDisplayName();
+                  if (context.mounted) {
+                    FocusScope.of(context).unfocus();
+                  }
                 },
                 child: Text(
                   'SAVE',
@@ -350,13 +298,7 @@ class ThisDeviceCard extends StatelessWidget {
               ),
               SizedBox(width: px(3)),
               PixelButton(
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: user.id));
-                  if (!context.mounted) return;
-                  showSnack('Copied User ID');
-                },
-                child: const Text('COPY'),
-              ),
+                  onPressed: ctrl.copyUserId, child: const Text('COPY')),
             ],
           ),
           SizedBox(height: px(3)),
@@ -387,19 +329,14 @@ class ThisDeviceCard extends StatelessWidget {
 
 /// Pixel card for radio sync toggle, dev cloud fallback, and identity reset.
 class SyncSettingsCard extends StatelessWidget {
-  final MessengerSession session;
-  final VoidCallback onResetIdentity;
-
-  const SyncSettingsCard({
-    super.key,
-    required this.session,
-    required this.onResetIdentity,
-  });
+  const SyncSettingsCard({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
+    final ctrl = MessengerScope.of(context);
+    final session = ctrl.session;
     final meshConfig = session.meshConfig;
+    final px = PixelScale.of(context);
 
     return PixelBox(
       shadow: 2,
@@ -483,7 +420,11 @@ class SyncSettingsCard extends StatelessWidget {
           PixelButton(
             key: const Key('reset_identity_button'),
             color: PixelPalette.danger,
-            onPressed: onResetIdentity,
+            onPressed: () async {
+              if (await showPixelResetIdentityDialog(context)) {
+                await ctrl.resetIdentity();
+              }
+            },
             child: Text(
               'RESET IDENTITY & ADDRESS BOOK',
               textAlign: TextAlign.center,

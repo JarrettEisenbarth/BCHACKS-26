@@ -3,60 +3,27 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../address_book_store.dart';
-import '../mesh_peer_resolver.dart';
 import '../message.dart';
 import '../message_timestamp_formatter.dart';
+import '../messenger_scope.dart';
 import '../messenger_session.dart';
 import '../ui/pixel_box.dart';
 import '../ui/pixel_theme.dart';
 import 'drawing_preview.dart';
 
-/// Summary and chronological message history for an individual 1-on-1 peer chat.
-class ChatThread {
-  final String peerId;
-  final String displayName;
-  final ContactEntry? contact;
-  final DiscoveredMeshPeer? nearbyPeer;
-  final bool hasPublicKey;
-  final List<Message> messages;
-  final int unreadCount;
-
-  const ChatThread({
-    required this.peerId,
-    required this.displayName,
-    required this.contact,
-    required this.nearbyPeer,
-    required this.hasPublicKey,
-    required this.messages,
-    required this.unreadCount,
-  });
-
-  Message? get latestMessage => messages.isEmpty ? null : messages.last;
-}
+export '../messenger_scope.dart' show ChatThread;
 
 /// Pixel-styled Inbox organizing sketches into 1-on-1 peer chats with
 /// Discord-style timestamps, async E2EE decryption, swipe deletion, and replies.
 class InboxTab extends StatefulWidget {
-  final MessengerSession session;
-  final Set<String> dismissedIds;
-  final Set<String> dismissedBatchIds;
-  final ValueChanged<Message> onDismissMessage;
-  final ValueChanged<ContactEntry> onReplyToContact;
   final bool isActiveTab;
-  final String? activeChatPeerId;
-  final ValueChanged<String?>? onActiveChatChanged;
+  final ValueChanged<ContactEntry>? onReply;
   final DateTime Function()? nowProvider;
 
   const InboxTab({
     super.key,
-    required this.session,
-    required this.dismissedIds,
-    required this.dismissedBatchIds,
-    required this.onDismissMessage,
-    required this.onReplyToContact,
     this.isActiveTab = true,
-    this.activeChatPeerId,
-    this.onActiveChatChanged,
+    this.onReply,
     this.nowProvider,
   });
 
@@ -65,40 +32,20 @@ class InboxTab extends StatefulWidget {
 }
 
 class _InboxTabState extends State<InboxTab> {
-  String? _internalSelectedPeerId;
   Timer? _timestampRefreshTimer;
   final Set<String> _markingSeenIds = <String>{};
-
-  String? get _selectedPeerId => widget.onActiveChatChanged != null
-      ? widget.activeChatPeerId
-      : _internalSelectedPeerId;
-
-  void _setSelectedPeerId(String? peerId) {
-    if (widget.onActiveChatChanged != null) {
-      widget.onActiveChatChanged!(peerId);
-    } else {
-      setState(() => _internalSelectedPeerId = peerId);
-    }
-  }
+  MessengerController? _boundCtrl;
 
   DateTime _currentNow() => (widget.nowProvider ?? DateTime.now)();
 
-  bool _isDismissed(Message m) =>
-      (m.id != null && widget.dismissedIds.contains(m.id)) ||
-      (m.batchId != null && widget.dismissedBatchIds.contains(m.batchId));
-
-  static String _shortId(String id) => id.length <= 8 ? id : id.substring(0, 8);
-
-  static String? _nonEmpty(String? value) {
-    if (value == null) return null;
-    final trimmed = value.trim();
-    return trimmed.isEmpty ? null : trimmed;
-  }
-
   @override
-  void initState() {
-    super.initState();
-    widget.session.addListener(_onSessionUpdated);
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ctrl = MessengerScope.of(context);
+    if (_boundCtrl != ctrl) {
+      _boundCtrl?.removeListener(_onControllerUpdated);
+      _boundCtrl = ctrl..addListener(_onControllerUpdated);
+    }
     _scheduleTimestampRefresh();
     _scheduleMarkActiveChatSeen();
   }
@@ -106,13 +53,8 @@ class _InboxTabState extends State<InboxTab> {
   @override
   void didUpdateWidget(covariant InboxTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.session != widget.session) {
-      oldWidget.session.removeListener(_onSessionUpdated);
-      widget.session.addListener(_onSessionUpdated);
-    }
     _scheduleTimestampRefresh();
-    if ((widget.isActiveTab && !oldWidget.isActiveTab) ||
-        widget.activeChatPeerId != oldWidget.activeChatPeerId) {
+    if (widget.isActiveTab && !oldWidget.isActiveTab) {
       _scheduleMarkActiveChatSeen();
     }
   }
@@ -120,11 +62,11 @@ class _InboxTabState extends State<InboxTab> {
   @override
   void dispose() {
     _timestampRefreshTimer?.cancel();
-    widget.session.removeListener(_onSessionUpdated);
+    _boundCtrl?.removeListener(_onControllerUpdated);
     super.dispose();
   }
 
-  void _onSessionUpdated() {
+  void _onControllerUpdated() {
     _scheduleTimestampRefresh();
     _scheduleMarkActiveChatSeen();
   }
@@ -132,11 +74,12 @@ class _InboxTabState extends State<InboxTab> {
   void _scheduleTimestampRefresh() {
     _timestampRefreshTimer?.cancel();
     _timestampRefreshTimer = null;
-    if (widget.nowProvider != null) return;
+    final ctrl = _boundCtrl;
+    if (ctrl == null || widget.nowProvider != null) return;
 
-    final myId = widget.session.localUser.id;
-    final timestamps = widget.session.messages
-        .where((m) => !_isDismissed(m))
+    final myId = ctrl.session.localUser.id;
+    final timestamps = ctrl.session.messages
+        .where((m) => !ctrl.isDismissed(m))
         .where(
           (m) =>
               m.senderId != myId ||
@@ -155,14 +98,15 @@ class _InboxTabState extends State<InboxTab> {
   }
 
   void _scheduleMarkActiveChatSeen() {
-    final openPeerId = _selectedPeerId;
-    if (!widget.isActiveTab || openPeerId == null) return;
+    final ctrl = _boundCtrl;
+    final openPeerId = ctrl?.activeChatPeerId;
+    if (ctrl == null || !widget.isActiveTab || openPeerId == null) return;
 
-    final myId = widget.session.localUser.id;
-    final unseenIds = widget.session.messages
+    final myId = ctrl.session.localUser.id;
+    final unseenIds = ctrl.session.messages
         .where(
           (m) =>
-              !_isDismissed(m) &&
+              !ctrl.isDismissed(m) &&
               !m.seen &&
               m.senderId == openPeerId &&
               m.senderId != myId &&
@@ -175,155 +119,65 @@ class _InboxTabState extends State<InboxTab> {
     if (unseenIds.isEmpty) return;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !widget.isActiveTab || _selectedPeerId != openPeerId) {
+      if (!mounted ||
+          !widget.isActiveTab ||
+          _boundCtrl?.activeChatPeerId != openPeerId) {
         return;
       }
-      _markIdsSeen(unseenIds);
+      _markIdsSeen(ctrl.session, unseenIds);
     });
   }
 
-  Future<void> _markIdsSeen(Iterable<String> messageIds) async {
+  Future<void> _markIdsSeen(
+    MessengerSession session,
+    Iterable<String> messageIds,
+  ) async {
     for (final id in messageIds) {
       if (!_markingSeenIds.add(id)) continue;
       try {
-        await widget.session.markMessageSeen(id);
+        await session.markMessageSeen(id);
       } finally {
         _markingSeenIds.remove(id);
       }
     }
   }
 
-  void _openChat(ChatThread thread) {
-    _setSelectedPeerId(thread.peerId);
-    final myId = widget.session.localUser.id;
+  void _openChat(MessengerController ctrl, ChatThread thread) {
+    ctrl.setActiveChat(thread.peerId);
+    final myId = ctrl.session.localUser.id;
     final unseenIds = thread.messages
         .where((m) => !m.seen && m.senderId != myId && m.id != null)
         .map((m) => m.id!)
         .toList();
     if (unseenIds.isNotEmpty) {
-      unawaited(_markIdsSeen(unseenIds));
+      unawaited(_markIdsSeen(ctrl.session, unseenIds));
     }
   }
 
-  void _closeChat() => _setSelectedPeerId(null);
-
-  List<ChatThread> _buildChatThreads() {
-    final myId = widget.session.localUser.id;
-    final grouped = <String, List<Message>>{};
-
-    for (final message in widget.session.messages) {
-      if (_isDismissed(message)) continue;
-      final String? peerId;
-      if (message.senderId == myId) {
-        final recipient = message.recipientId?.trim();
-        if (recipient == null || recipient.isEmpty) continue;
-        peerId = recipient;
-      } else {
-        peerId = message.senderId;
-      }
-      if (peerId.isEmpty) continue;
-      grouped.putIfAbsent(peerId, () => <Message>[]).add(message);
-    }
-
-    final threads = <ChatThread>[
-      for (final entry in grouped.entries)
-        _buildSingleThread(entry.key, entry.value, myId: myId),
-    ];
-
-    threads.sort((a, b) {
-      final ta = a.latestMessage?.timestamp;
-      final tb = b.latestMessage?.timestamp;
-      if (ta != null && tb != null) {
-        final cmp = tb.compareTo(ta);
-        if (cmp != 0) return cmp;
-      } else if (tb != null) {
-        return 1;
-      } else if (ta != null) {
-        return -1;
-      }
-      return a.peerId.compareTo(b.peerId);
-    });
-
-    return threads;
+  void _replyTo(MessengerController ctrl, ContactEntry contact) {
+    ctrl.composeTo(contact, announce: widget.onReply != null);
+    widget.onReply?.call(contact);
   }
 
-  ChatThread _buildSingleThread(
-    String peerId,
-    List<Message> rawMessages, {
-    required String myId,
-  }) {
-    final chronological = List<Message>.of(rawMessages)
-      ..sort((a, b) {
-        final cmp = a.timestamp.compareTo(b.timestamp);
-        if (cmp != 0) return cmp;
-        return (a.id ?? '').compareTo(b.id ?? '');
-      });
-
-    final contact = widget.session.getContact(peerId);
-    final syncedUser = widget.session.usersById[peerId];
-    DiscoveredMeshPeer? nearbyPeer;
-    for (final candidate in widget.session.nearbyPeers) {
-      if (candidate.userId == peerId) {
-        nearbyPeer = candidate;
-        break;
-      }
-    }
-
-    String? inlineSenderName;
-    var hasInlineSenderKey = false;
-    for (var i = chronological.length - 1; i >= 0; i--) {
-      final msg = chronological[i];
-      if (msg.senderId != peerId) continue;
-      final candidateName = _nonEmpty(msg.senderName);
-      if (inlineSenderName == null && candidateName != null) {
-        inlineSenderName = candidateName;
-      }
-      if (_nonEmpty(msg.senderPublicKey) != null) {
-        hasInlineSenderKey = true;
-      }
-    }
-
-    final displayName = _nonEmpty(contact?.nickname) ??
-        _nonEmpty(contact?.name) ??
-        _nonEmpty(syncedUser?.name) ??
-        inlineSenderName ??
-        _nonEmpty(nearbyPeer?.name) ??
-        'Peer ${_shortId(peerId)}';
-
-    final hasPublicKey = (contact?.hasPublicKey ?? false) ||
-        (_nonEmpty(syncedUser?.publicKey) != null) ||
-        (_nonEmpty(nearbyPeer?.publicKey) != null) ||
-        hasInlineSenderKey;
-
-    final unreadCount =
-        chronological.where((m) => m.senderId != myId && !m.seen).length;
-
-    return ChatThread(
-      peerId: peerId,
-      displayName: displayName,
-      contact: contact,
-      nearbyPeer: nearbyPeer,
-      hasPublicKey: hasPublicKey,
-      messages: List.unmodifiable(chronological),
-      unreadCount: unreadCount,
-    );
-  }
-
-  String _localAuthorLabel() {
-    final myName = widget.session.localUser.user.name.trim();
+  String _localAuthorLabel(MessengerSession session) {
+    final myName = session.localUser.user.name.trim();
     return myName.isEmpty ? 'YOU' : '$myName (YOU)';
   }
 
-  Future<void> _openMessageDetail(ChatThread thread, Message message) async {
-    final myId = widget.session.localUser.id;
+  Future<void> _openMessageDetail(
+    MessengerController ctrl,
+    ChatThread thread,
+    Message message,
+  ) async {
+    final myId = ctrl.session.localUser.id;
     if (!message.seen && message.senderId != myId && message.id != null) {
-      await _markIdsSeen([message.id!]);
+      await _markIdsSeen(ctrl.session, [message.id!]);
     }
     if (!mounted) return;
 
     final isOutgoing = message.senderId == myId;
     final headerLabel = isOutgoing
-        ? '${_localAuthorLabel()} -> ${thread.displayName}'
+        ? '${_localAuthorLabel(ctrl.session)} -> ${thread.displayName}'
         : thread.displayName;
     final replyContact = thread.contact;
     final now = _currentNow();
@@ -339,80 +193,76 @@ class _InboxTabState extends State<InboxTab> {
       context: context,
       builder: (dialogContext) {
         final px = PixelScale.of(dialogContext);
-        return DefaultTextStyle(
-          style: PixelText.body,
-          child: Material(
-            type: MaterialType.transparency,
-            child: Center(
-              child: Padding(
-                padding: EdgeInsets.all(px(6)),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: 420,
-                    maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.76,
-                  ),
-                  child: PixelBox(
-                    shadow: 3,
-                    padding: const EdgeInsets.all(6),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    headerLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: PixelText.label,
-                                  ),
-                                  Text(
-                                    discord == actual
-                                        ? actual
-                                        : '$discord · $actual',
-                                    style: PixelText.caption,
-                                  ),
-                                ],
-                              ),
+        return Material(
+          type: MaterialType.transparency,
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.all(px(6)),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 420,
+                  maxHeight: MediaQuery.sizeOf(dialogContext).height * 0.76,
+                ),
+                child: PixelBox(
+                  shadow: 3,
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  headerLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: PixelText.label,
+                                ),
+                                Text(
+                                  discord == actual
+                                      ? actual
+                                      : '$discord · $actual',
+                                  style: PixelText.caption,
+                                ),
+                              ],
                             ),
-                            _SecurityModePill(encrypted: message.encrypted),
-                            SizedBox(width: px(3)),
-                            PixelButton(
-                              onPressed: () =>
-                                  Navigator.of(dialogContext).pop(),
-                              child: const Text('X'),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: px(4)),
-                        Expanded(
-                          child: _DecryptedDrawingView(
-                            session: widget.session,
-                            message: message,
                           ),
-                        ),
-                        if (replyContact != null) ...[
-                          SizedBox(height: px(4)),
+                          _SecurityModePill(encrypted: message.encrypted),
+                          SizedBox(width: px(3)),
                           PixelButton(
-                            color: PixelPalette.accent,
-                            onPressed: () {
-                              Navigator.of(dialogContext).pop();
-                              widget.onReplyToContact(replyContact);
-                            },
-                            child: Text(
-                              'REPLY TO ${replyContact.displayName.toUpperCase()}',
-                              textAlign: TextAlign.center,
-                              style: PixelText.label.copyWith(
-                                color: PixelPalette.paper,
-                              ),
-                            ),
+                            onPressed: () => Navigator.of(dialogContext).pop(),
+                            child: const Text('X'),
                           ),
                         ],
+                      ),
+                      SizedBox(height: px(4)),
+                      Expanded(
+                        child: _DecryptedDrawingView(
+                          session: ctrl.session,
+                          message: message,
+                        ),
+                      ),
+                      if (replyContact != null) ...[
+                        SizedBox(height: px(4)),
+                        PixelButton(
+                          color: PixelPalette.accent,
+                          onPressed: () {
+                            Navigator.of(dialogContext).pop();
+                            _replyTo(ctrl, replyContact);
+                          },
+                          child: Text(
+                            'REPLY TO ${replyContact.displayName.toUpperCase()}',
+                            textAlign: TextAlign.center,
+                            style: PixelText.label.copyWith(
+                              color: PixelPalette.paper,
+                            ),
+                          ),
+                        ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),
@@ -425,9 +275,10 @@ class _InboxTabState extends State<InboxTab> {
 
   @override
   Widget build(BuildContext context) {
+    final ctrl = MessengerScope.of(context);
     final now = _currentNow();
-    final threads = _buildChatThreads();
-    final openPeerId = _selectedPeerId;
+    final threads = ctrl.buildChatThreads();
+    final openPeerId = ctrl.activeChatPeerId;
 
     if (openPeerId != null) {
       ChatThread? activeThread;
@@ -437,19 +288,16 @@ class _InboxTabState extends State<InboxTab> {
           break;
         }
       }
-      activeThread ??= _buildSingleThread(
-        openPeerId,
-        const [],
-        myId: widget.session.localUser.id,
-      );
-      return _buildConversationView(context, activeThread, now);
+      activeThread ??= ctrl.buildSingleThread(openPeerId, const []);
+      return _buildConversationView(context, ctrl, activeThread, now);
     }
 
-    return _buildChatListView(context, threads, now);
+    return _buildChatListView(context, ctrl, threads, now);
   }
 
   Widget _buildChatListView(
     BuildContext context,
+    MessengerController ctrl,
     List<ChatThread> threads,
     DateTime now,
   ) {
@@ -495,7 +343,7 @@ class _InboxTabState extends State<InboxTab> {
             itemCount: threads.length,
             separatorBuilder: (_, __) => SizedBox(height: px(3)),
             itemBuilder: (context, index) =>
-                _buildChatThreadTile(context, threads[index], now),
+                _buildChatThreadTile(context, ctrl, threads[index], now),
           ),
         ),
       ],
@@ -504,14 +352,15 @@ class _InboxTabState extends State<InboxTab> {
 
   Widget _buildChatThreadTile(
     BuildContext context,
+    MessengerController ctrl,
     ChatThread thread,
     DateTime now,
   ) {
     final px = PixelScale.of(context);
-    final myId = widget.session.localUser.id;
+    final myId = ctrl.session.localUser.id;
     final latest = thread.latestMessage;
     final hasUnread = thread.unreadCount > 0;
-    final isLatestOutgoing = latest != null && latest.senderId == myId;
+    final isOutgoing = latest != null && latest.senderId == myId;
     final timestampLabel = latest != null
         ? MessageTimestampFormatter.formatDiscordTimestamp(
             latest.timestamp,
@@ -519,20 +368,18 @@ class _InboxTabState extends State<InboxTab> {
           )
         : '';
 
-    final String snippet;
-    if (latest == null) {
-      snippet = 'No sketches yet';
-    } else if (isLatestOutgoing) {
-      snippet =
-          latest.encrypted ? 'You: encrypted sketch' : 'You: nearby sketch';
-    } else {
-      snippet = latest.encrypted ? 'Encrypted sketch' : 'Nearby intro sketch';
-    }
+    final snippet = latest == null
+        ? 'No sketches yet'
+        : isOutgoing
+            ? (latest.encrypted
+                ? 'You: encrypted sketch'
+                : 'You: nearby sketch')
+            : (latest.encrypted ? 'Encrypted sketch' : 'Nearby intro sketch');
 
     return GestureDetector(
       key: Key('chat_thread_${thread.peerId}'),
       behavior: HitTestBehavior.opaque,
-      onTap: () => _openChat(thread),
+      onTap: () => _openChat(ctrl, thread),
       child: PixelBox(
         shadow: 2,
         borderColor: hasUnread ? PixelPalette.accent : PixelPalette.outline,
@@ -621,7 +468,7 @@ class _InboxTabState extends State<InboxTab> {
                 width: 44,
                 height: 44,
                 child: _DecryptedDrawingView(
-                  session: widget.session,
+                  session: ctrl.session,
                   message: latest,
                   compactError: true,
                 ),
@@ -635,6 +482,7 @@ class _InboxTabState extends State<InboxTab> {
 
   Widget _buildConversationView(
     BuildContext context,
+    MessengerController ctrl,
     ChatThread thread,
     DateTime now,
   ) {
@@ -647,7 +495,9 @@ class _InboxTabState extends State<InboxTab> {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _closeChat();
+        if (!didPop) {
+          ctrl.setActiveChat(null);
+        }
       },
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -661,7 +511,7 @@ class _InboxTabState extends State<InboxTab> {
                 children: [
                   PixelButton(
                     key: const Key('chat_back_button'),
-                    onPressed: _closeChat,
+                    onPressed: () => ctrl.setActiveChat(null),
                     child: const Text('<'),
                   ),
                   SizedBox(width: px(3)),
@@ -694,7 +544,7 @@ class _InboxTabState extends State<InboxTab> {
                     PixelButton(
                       key: Key('chat_reply_button_${thread.peerId}'),
                       color: PixelPalette.accent,
-                      onPressed: () => widget.onReplyToContact(thread.contact!),
+                      onPressed: () => _replyTo(ctrl, thread.contact!),
                       child: Text(
                         'DRAW',
                         style: PixelText.label.copyWith(
@@ -751,7 +601,12 @@ class _InboxTabState extends State<InboxTab> {
                                 ),
                               ),
                             _buildChatMessageItem(
-                                context, thread, message, now),
+                              context,
+                              ctrl,
+                              thread,
+                              message,
+                              now,
+                            ),
                           ],
                         ),
                       );
@@ -764,7 +619,7 @@ class _InboxTabState extends State<InboxTab> {
               child: GestureDetector(
                 key: Key('chat_compose_${thread.peerId}'),
                 behavior: HitTestBehavior.opaque,
-                onTap: () => widget.onReplyToContact(thread.contact!),
+                onTap: () => _replyTo(ctrl, thread.contact!),
                 child: PixelBox(
                   shadow: 1,
                   color: PixelPalette.surface,
@@ -795,14 +650,16 @@ class _InboxTabState extends State<InboxTab> {
 
   Widget _buildChatMessageItem(
     BuildContext context,
+    MessengerController ctrl,
     ChatThread thread,
     Message message,
     DateTime now,
   ) {
     final px = PixelScale.of(context);
-    final myId = widget.session.localUser.id;
+    final myId = ctrl.session.localUser.id;
     final isOutgoing = message.senderId == myId;
-    final authorLabel = isOutgoing ? _localAuthorLabel() : thread.displayName;
+    final authorLabel =
+        isOutgoing ? _localAuthorLabel(ctrl.session) : thread.displayName;
     final cardId = message.id ??
         '${message.senderId}-${message.timestamp.microsecondsSinceEpoch}';
     final timestampLabel = MessageTimestampFormatter.formatDiscordTimestamp(
@@ -818,7 +675,7 @@ class _InboxTabState extends State<InboxTab> {
         child: GestureDetector(
           key: Key('message_card_$cardId'),
           behavior: HitTestBehavior.opaque,
-          onTap: () => _openMessageDetail(thread, message),
+          onTap: () => _openMessageDetail(ctrl, thread, message),
           child: PixelBox(
             shadow: 2,
             color: isOutgoing ? PixelPalette.surface : PixelPalette.panel,
@@ -864,7 +721,7 @@ class _InboxTabState extends State<InboxTab> {
                 SizedBox(
                   height: 152,
                   child: _DecryptedDrawingView(
-                    session: widget.session,
+                    session: ctrl.session,
                     message: message,
                   ),
                 ),
@@ -874,9 +731,10 @@ class _InboxTabState extends State<InboxTab> {
                     alignment: Alignment.centerRight,
                     child: PixelButton(
                       key: Key('reply_message_$cardId'),
-                      onPressed: () => widget.onReplyToContact(replyContact),
+                      onPressed: () => _replyTo(ctrl, replyContact),
                       child: Text(
-                          'REPLY TO ${replyContact.displayName.toUpperCase()}'),
+                        'REPLY TO ${replyContact.displayName.toUpperCase()}',
+                      ),
                     ),
                   ),
                 ],
@@ -893,7 +751,7 @@ class _InboxTabState extends State<InboxTab> {
       key: Key('dismiss_message_${message.id}'),
       background: _buildDeleteBackground(Alignment.centerLeft),
       secondaryBackground: _buildDeleteBackground(Alignment.centerRight),
-      onDismissed: (_) => widget.onDismissMessage(message),
+      onDismissed: (_) => ctrl.dismissMessage(message),
       child: card,
     );
   }
@@ -919,10 +777,7 @@ class _PixelPeerAvatar extends StatelessWidget {
   final String label;
   final bool isNearby;
 
-  const _PixelPeerAvatar({
-    required this.label,
-    required this.isNearby,
-  });
+  const _PixelPeerAvatar({required this.label, required this.isNearby});
 
   @override
   Widget build(BuildContext context) {

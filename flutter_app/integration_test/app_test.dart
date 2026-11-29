@@ -12,18 +12,18 @@ void main() {
       await dotenv.load(fileName: '.env');
     });
 
-    testWidgets('App initializes Ditto and renders Draw, Inbox, and Mesh tabs', (
+    testWidgets('App initializes Ditto and renders PixelApp shell and settings', (
       WidgetTester tester,
     ) async {
       await app.main();
       await tester.pumpAndSettle(const Duration(seconds: 10));
 
-      expect(find.text('Mesh Sketch'), findsOneWidget);
-      expect(find.text('Draw'), findsOneWidget);
-      expect(find.text('Inbox'), findsOneWidget);
-      expect(find.text('Mesh'), findsOneWidget);
+      expect(find.byKey(const Key('sketch_canvas_surface')), findsOneWidget);
+      expect(find.byKey(const Key('pixel_open_chat')), findsOneWidget);
 
-      await tester.tap(find.text('Mesh'));
+      await tester.tap(find.byKey(const Key('pixel_burger')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pixel_menu_settings')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('sync_active_switch')), findsOneWidget);

@@ -1,8 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../active_unicast_store.dart';
-import '../address_book_store.dart';
-import '../messenger_session.dart';
+import '../messenger_scope.dart';
 import '../ui/pixel_box.dart';
 import '../ui/pixel_theme.dart';
 import 'drawing_canvas.dart';
@@ -10,32 +9,16 @@ import 'drawing_preview.dart';
 import 'recipient_selector.dart';
 
 /// Pixel-styled Draw tab: recipient picker, send button, active unicast banner,
-/// and bitmap drawing canvas.
+/// and bitmap drawing canvas, driven by [MessengerScope].
 class DrawTab extends StatelessWidget {
-  final MessengerSession session;
-  final DrawingCanvasController canvasController;
-  final ContactEntry? selectedRecipient;
-  final bool isSending;
-  final ValueChanged<ContactEntry?> onRecipientChanged;
-  final VoidCallback onSend;
-  final void Function(String text) showSnack;
-
-  const DrawTab({
-    super.key,
-    required this.session,
-    required this.canvasController,
-    required this.selectedRecipient,
-    required this.isSending,
-    required this.onRecipientChanged,
-    required this.onSend,
-    required this.showSnack,
-  });
+  const DrawTab({super.key});
 
   @override
   Widget build(BuildContext context) {
+    final ctrl = MessengerScope.of(context);
     final px = PixelScale.of(context);
-    final activeRecipient = selectedRecipient;
-    final activeUnicast = session.activeUnicast;
+    final activeRecipient = ctrl.selectedRecipient;
+    final activeUnicast = ctrl.session.activeUnicast;
 
     return Padding(
       padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(4)),
@@ -44,24 +27,12 @@ class DrawTab extends StatelessWidget {
         children: [
           Row(
             children: [
-              Expanded(
-                child: RecipientSelector(
-                  selectedRecipient: activeRecipient,
-                  contacts: session.contacts,
-                  nearbyPeerCount: session.nearbyPeers.length,
-                  maxHops: session.meshConfig.maxHops,
-                  isDevCloudEnabled: session.includeCloudPeersForDev,
-                  hasActiveUnicast: activeUnicast != null,
-                  onChanged: onRecipientChanged,
-                ),
-              ),
+              const Expanded(child: RecipientSelector()),
               SizedBox(width: px(3)),
               _SendButton(
-                canvasController: canvasController,
-                isSending: isSending,
+                ctrl: ctrl,
                 isDirect: activeRecipient != null,
                 hasActiveUnicast: activeUnicast != null,
-                onSend: onSend,
               ),
             ],
           ),
@@ -69,23 +40,12 @@ class DrawTab extends StatelessWidget {
             SizedBox(height: px(3)),
             _ActiveUnicastBanner(
               activeUnicast: activeUnicast,
-              onLoadIntoCanvas: () {
-                final payload = activeUnicast.drawingPayload;
-                if (payload == null) return;
-                canvasController.loadPayload(payload);
-                showSnack('Loaded active unicast onto canvas');
-              },
-              onClear: () async {
-                await session.clearActiveUnicast();
-                if (!context.mounted) return;
-                showSnack('Cleared active unicast');
-              },
+              onEdit: ctrl.loadActiveUnicastOntoCanvas,
+              onClear: ctrl.clearActiveUnicast,
             ),
           ],
           SizedBox(height: px(3)),
-          Expanded(
-            child: DrawingCanvas(controller: canvasController),
-          ),
+          Expanded(child: DrawingCanvas(controller: ctrl.canvas)),
         ],
       ),
     );
@@ -93,39 +53,31 @@ class DrawTab extends StatelessWidget {
 }
 
 class _SendButton extends StatelessWidget {
-  final DrawingCanvasController canvasController;
-  final bool isSending;
+  final MessengerController ctrl;
   final bool isDirect;
   final bool hasActiveUnicast;
-  final VoidCallback onSend;
 
   const _SendButton({
-    required this.canvasController,
-    required this.isSending,
+    required this.ctrl,
     required this.isDirect,
     required this.hasActiveUnicast,
-    required this.onSend,
   });
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: canvasController,
+      listenable: ctrl.canvas,
       builder: (context, _) {
-        final canSend = canvasController.hasContent && !isSending;
-        final buttonLabel = isSending
+        final canSend = ctrl.canvas.hasContent && !ctrl.isSending;
+        final label = ctrl.isSending
             ? 'Sending'
-            : isDirect
-                ? 'Send'
-                : hasActiveUnicast
-                    ? 'Replace'
-                    : 'Send';
+            : (isDirect ? 'Send' : (hasActiveUnicast ? 'Replace' : 'Send'));
         return PixelButton(
           key: const Key('send_sketch_button'),
           color: isDirect ? PixelPalette.success : PixelPalette.accent,
-          onPressed: canSend ? onSend : null,
+          onPressed: canSend ? ctrl.sendSketch : null,
           child: Text(
-            buttonLabel,
+            label,
             style: PixelText.label.copyWith(
               color: canSend ? PixelPalette.paper : PixelPalette.muted,
             ),
@@ -138,12 +90,12 @@ class _SendButton extends StatelessWidget {
 
 class _ActiveUnicastBanner extends StatelessWidget {
   final ActiveUnicast activeUnicast;
-  final VoidCallback onLoadIntoCanvas;
+  final VoidCallback onEdit;
   final VoidCallback onClear;
 
   const _ActiveUnicastBanner({
     required this.activeUnicast,
-    required this.onLoadIntoCanvas,
+    required this.onEdit,
     required this.onClear,
   });
 
@@ -189,7 +141,7 @@ class _ActiveUnicastBanner extends StatelessWidget {
           SizedBox(width: px(2)),
           PixelButton(
             key: const Key('edit_active_unicast_button'),
-            onPressed: onLoadIntoCanvas,
+            onPressed: onEdit,
             child: const Text('EDIT'),
           ),
           SizedBox(width: px(2)),
