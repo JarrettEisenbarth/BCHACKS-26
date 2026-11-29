@@ -71,7 +71,7 @@ class _SendButton extends StatelessWidget {
         final canSend = ctrl.canvas.hasContent && !ctrl.isSending;
         final label = ctrl.isSending
             ? 'Sending'
-            : (isDirect ? 'Send' : (hasActiveUnicast ? 'Replace' : 'Send'));
+            : (isDirect ? 'Send' : (hasActiveUnicast ? 'Replace' : 'Set'));
         return PixelButton(
           key: const Key('send_sketch_button'),
           color: isDirect ? PixelPalette.success : PixelPalette.accent,
@@ -126,7 +126,7 @@ class _ActiveUnicastBanner extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'ACTIVE MAIN UNICAST',
+                  'ACTIVE BROADCAST',
                   style: PixelText.label.copyWith(color: PixelPalette.accent),
                 ),
                 Text(

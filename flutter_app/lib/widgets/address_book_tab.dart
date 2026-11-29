@@ -167,14 +167,14 @@ class _ContactRow extends StatelessWidget {
               PixelButton(
                 key: Key('rename_contact_${contact.userId}'),
                 onPressed: onRename,
-                child: const Text('NAME'),
+                child: const Text('NICKNAME'),
               ),
               PixelButton(
                 key: Key('remove_contact_${contact.userId}'),
                 color: PixelPalette.danger,
                 onPressed: onRemove,
                 child: Text(
-                  'DEL',
+                  'REMOVE',
                   style: PixelText.label.copyWith(color: PixelPalette.paper),
                 ),
               ),
