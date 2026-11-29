@@ -36,6 +36,7 @@ class DittoManager {
         Permission.bluetoothAdvertise,
         Permission.nearbyWifiDevices,
         Permission.bluetoothScan,
+        Permission.notification,
       ].request();
     }
 
