@@ -120,6 +120,10 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
               ctrl.emitNotice('Canvas cleared');
             }
           },
+          onTapText: () {
+            _closePenPopover();
+            canvas.hasSelectedText ? canvas.commitText() : canvas.beginText();
+          },
           onTapEyedropper: () {
             _closePenPopover();
             canvas.setEyedropper(!canvas.isEyedropper);
@@ -259,6 +263,7 @@ class _ToolStrip extends StatelessWidget {
   final VoidCallback onTapPen;
   final VoidCallback onTapEraser;
   final VoidCallback onLongPressEraser;
+  final VoidCallback onTapText;
   final VoidCallback onTapEyedropper;
   final VoidCallback onTapUndo;
   final VoidCallback onTapRedo;
@@ -269,6 +274,7 @@ class _ToolStrip extends StatelessWidget {
     required this.onTapPen,
     required this.onTapEraser,
     required this.onLongPressEraser,
+    required this.onTapText,
     required this.onTapEyedropper,
     required this.onTapUndo,
     required this.onTapRedo,
@@ -305,8 +311,9 @@ class _ToolStrip extends StatelessWidget {
       ),
       _tool(
         key: const Key('tool_text'),
-        label: 'Text',
-        onPressed: null,
+        label: controller.hasSelectedText ? 'Done' : 'Text',
+        selected: controller.hasSelectedText,
+        onPressed: onTapText,
         child: const FigmaSvg(
           'assets/figma/tool_text.svg',
           width: 16.85,

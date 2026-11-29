@@ -246,3 +246,47 @@ void _stampDisc(
     pixels[py * width + px] = index;
   }
 }
+
+/// Draws [mask] into [pixels] centered on (cx, cy), scaled and rotated
+/// (clockwise, radians). Walks destination pixels and samples the mask
+/// nearest-neighbor, so there are no holes and edges stay hard.
+void stampMask(
+  Uint8List pixels,
+  int width,
+  int height, {
+  required Uint8List mask,
+  required int maskWidth,
+  required int maskHeight,
+  required double cx,
+  required double cy,
+  required double scale,
+  required double rotation,
+  required int index,
+}) {
+  if (maskWidth <= 0 || maskHeight <= 0 || scale <= 0) return;
+  final cos = math.cos(rotation);
+  final sin = math.sin(rotation);
+  final hw = maskWidth * scale / 2;
+  final hh = maskHeight * scale / 2;
+  // Axis-aligned bounds of the rotated rectangle.
+  final ex = (hw * cos).abs() + (hh * sin).abs();
+  final ey = (hw * sin).abs() + (hh * cos).abs();
+  final xStart = math.max(0, (cx - ex).floor());
+  final xEnd = math.min(width - 1, (cx + ex).ceil());
+  final yStart = math.max(0, (cy - ey).floor());
+  final yEnd = math.min(height - 1, (cy + ey).ceil());
+  final inv = 1 / scale;
+  final mcx = maskWidth / 2;
+  final mcy = maskHeight / 2;
+  for (var y = yStart; y <= yEnd; y++) {
+    final dy = y + 0.5 - cy;
+    final row = y * width;
+    for (var x = xStart; x <= xEnd; x++) {
+      final dx = x + 0.5 - cx;
+      final mx = ((dx * cos + dy * sin) * inv + mcx).floor();
+      final my = ((-dx * sin + dy * cos) * inv + mcy).floor();
+      if (mx < 0 || my < 0 || mx >= maskWidth || my >= maskHeight) continue;
+      if (mask[my * maskWidth + mx] != 0) pixels[row + x] = index;
+    }
+  }
+}
