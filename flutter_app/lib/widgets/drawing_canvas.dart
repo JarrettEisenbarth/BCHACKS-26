@@ -1,13 +1,14 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../drawing_model.dart';
 import '../pixel_font.dart';
 import '../ui/pixel_box.dart';
 import '../ui/pixel_theme.dart';
-import 'canvas_text_dialog.dart';
 
 /// Faint "Draw here!" hint shown on a blank canvas until the first touch.
 /// Pre-extracted from the white background at bitmap resolution (1 image px =
@@ -32,6 +33,9 @@ const List<Color> kSketchInkPalette = [
   Color(0xFF65A30D), // Lime
   Color(0xFF78350F), // Brown
 ];
+
+/// Max characters per text item.
+const int kMaxCanvasTextLength = 64;
 
 /// Bitmap palette: `[paper, ...inks]`. Ink `i` is bitmap index `i + 1`.
 final List<int> kBitmapPalette = List.unmodifiable([
@@ -127,15 +131,43 @@ class DrawingCanvasController extends ChangeNotifier {
   bool get hasSelectedText => _selected != null;
   String? get selectedText => _selected?.text;
   double get selectedTextScale => _selected?.scale ?? 1;
+  Color get selectedTextColor =>
+      Color(kBitmapPalette[_selected?.index ?? _selectedIndex]);
 
   CanvasTextBounds? get selectedTextBounds {
     final t = _selected;
     if (t == null) return null;
+    // Empty text still gets a one-letter box so there's something to grab.
+    final w = math.max(t.mask.width, kGlyphSize);
+    final h = math.max(t.mask.height, kGlyphSize);
     return (
       center: t.center,
-      size: Size(t.mask.width * t.scale, t.mask.height * t.scale),
+      size: Size(w * t.scale, h * t.scale),
       rotation: t.rotation,
     );
+  }
+
+  /// Caret after the last letter, in bitmap px relative to the text center
+  /// (before rotation).
+  Rect? get selectedTextCaret {
+    final t = _selected;
+    if (t == null) return null;
+    final lines = t.text.split('\n');
+    final g = kGlyphSize * t.scale;
+    // Lines are centered, so the last one ends half its width right of center.
+    final x = lines.last.runes.length * g / 2;
+    final y = (lines.length / 2 - 1) * g;
+    return Rect.fromLTWH(x, y, math.max(1.0, t.scale), g);
+  }
+
+  /// Bumped when the keyboard should open for the selected text.
+  int get textEditRequest => _textEditRequest;
+  int _textEditRequest = 0;
+
+  void requestTextEdit() {
+    if (_selected == null) return;
+    _textEditRequest++;
+    notifyListeners();
   }
 
   bool get isEraser => _selectedIndex == 0;
@@ -177,21 +209,26 @@ class DrawingCanvasController extends ChangeNotifier {
     _restampSelected();
   }
 
+  /// Starts empty text and asks the canvas to open the keyboard. It goes in
+  /// the top third so the keyboard doesn't cover it.
+  void beginText() {
+    _startText('');
+    requestTextEdit();
+  }
+
   void addText(String text) {
     if (text.trim().isEmpty) return;
+    _startText(text);
+  }
+
+  void _startText(String text) {
     if (_active != null) endStroke();
     commitText();
-    final mask = rasterizeText(text);
-    // Biggest whole scale up to 4 that fits comfortably.
-    final fit = math.min(
-      _width * 0.8 / mask.width,
-      _height * 0.3 / mask.height,
-    );
     final item = _TextItem(
       text: text,
       index: _selectedIndex == 0 ? 1 : _selectedIndex,
-      center: Offset(_width / 2, _height / 2),
-      scale: fit.floorToDouble().clamp(kMinTextScale, 4.0),
+      center: Offset(_width / 2, _height * 0.3),
+      scale: 3,
     );
     _belowSelected = Uint8List.fromList(_pixels);
     _ops.add(item);
@@ -199,16 +236,9 @@ class DrawingCanvasController extends ChangeNotifier {
     _restampSelected();
   }
 
-  /// Empty text deletes it.
   void editSelectedText(String text) {
     final t = _selected;
     if (t == null || t.text == text) return;
-    if (text.trim().isEmpty) {
-      _ops.remove(t);
-      _selected = null;
-      _rebuild();
-      return;
-    }
     t.text = text;
     t.mask = rasterizeText(text);
     _restampSelected();
@@ -254,8 +284,16 @@ class DrawingCanvasController extends ChangeNotifier {
         ly.abs() <= b.size.height / 2 + slop;
   }
 
+  /// Places the selected text. Text that's still blank is dropped.
   void commitText() {
-    if (_selected == null) return;
+    final t = _selected;
+    if (t == null) return;
+    if (t.text.trim().isEmpty) {
+      _ops.remove(t);
+      _selected = null;
+      _rebuild();
+      return;
+    }
     _selected = null;
     _belowSelected = null;
     _bumpAndNotify();
@@ -563,19 +601,107 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
     _gesturePointers = d?.pointerCount ?? 0;
   }
 
-  bool _editingText = false;
+  // Hidden field that feeds keystrokes straight into the selected text.
+  final _textInput = TextEditingController();
+  final _textFocus = FocusNode(debugLabel: 'canvas text');
+  int _seenEditRequest = 0;
+  final _caretOn = ValueNotifier(true);
+  Timer? _caretTimer;
 
-  Future<void> _editSelectedText() async {
-    final controller = widget.controller;
-    final current = controller.selectedText;
-    if (current == null || _editingText) return;
-    _editingText = true;
-    final next = await showCanvasTextDialog(context, initial: current);
-    _editingText = false;
-    if (next != null && mounted) controller.editSelectedText(next);
+  @override
+  void initState() {
+    super.initState();
+    _seenEditRequest = widget.controller.textEditRequest;
+    widget.controller.addListener(_onControllerChanged);
+    _textFocus.addListener(_onFocusChanged);
   }
 
-  // Tap inside to edit, tap outside to place.
+  @override
+  void didUpdateWidget(DrawingCanvas old) {
+    super.didUpdateWidget(old);
+    if (old.controller != widget.controller) {
+      old.controller.removeListener(_onControllerChanged);
+      widget.controller.addListener(_onControllerChanged);
+      _seenEditRequest = widget.controller.textEditRequest;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    _caretTimer?.cancel();
+    _caretOn.dispose();
+    _textFocus.dispose();
+    _textInput.dispose();
+    super.dispose();
+  }
+
+  void _onControllerChanged() {
+    final c = widget.controller;
+    if (c.textEditRequest != _seenEditRequest) {
+      _seenEditRequest = c.textEditRequest;
+      final text = c.selectedText ?? '';
+      _textInput.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      if (_textFocus.hasFocus) {
+        // Focused but the keyboard was closed (e.g. back button).
+        SystemChannels.textInput.invokeMethod<void>('TextInput.show');
+      } else {
+        _textFocus.requestFocus();
+      }
+    } else if (!c.hasSelectedText && _textFocus.hasFocus) {
+      _textFocus.unfocus();
+    }
+  }
+
+  void _onFocusChanged() {
+    _caretTimer?.cancel();
+    _caretOn.value = true;
+    if (_textFocus.hasFocus) {
+      _caretTimer = Timer.periodic(
+        const Duration(milliseconds: 530),
+        (_) => _caretOn.value = !_caretOn.value,
+      );
+    }
+    if (mounted) setState(() {});
+  }
+
+  // Text stays selected for moving/recoloring; DONE places it.
+  void _closeKeyboard() => _textFocus.unfocus();
+
+  Widget _buildHiddenTextField() => Positioned(
+        left: 0,
+        top: 0,
+        width: 1,
+        height: 1,
+        child: IgnorePointer(
+          child: Opacity(
+            opacity: 0,
+            child: EditableText(
+              key: const Key('canvas_text_input'),
+              controller: _textInput,
+              focusNode: _textFocus,
+              style: const TextStyle(fontSize: 1),
+              cursorColor: const Color(0x00000000),
+              backgroundCursorColor: const Color(0x00000000),
+              autocorrect: false,
+              enableSuggestions: false,
+              textCapitalization: TextCapitalization.sentences,
+              textInputAction: TextInputAction.done,
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[\x20-\x7E]')),
+                LengthLimitingTextInputFormatter(kMaxCanvasTextLength),
+              ],
+              onChanged: widget.controller.editSelectedText,
+              onSubmitted: (_) => _closeKeyboard(),
+            ),
+          ),
+        ),
+      );
+
+  // Tap the text to type, tap elsewhere to put the keyboard away.
   Widget _buildTextGestures(Size size, Widget child) {
     final controller = widget.controller;
     final toBitmap = controller.width / size.width;
@@ -585,9 +711,9 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
       onTapUp: (d) {
         final p = controller.toBitmap(d.localPosition, size);
         if (controller.hitTestSelectedText(p)) {
-          _editSelectedText();
+          controller.requestTextEdit();
         } else {
-          controller.commitText();
+          _closeKeyboard();
         }
       },
       onScaleStart: (_) => _rebaseline(null),
@@ -689,6 +815,11 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                             painter: _TextSelectionPainter(
                               bounds: bounds,
                               scale: size.width / controller.width,
+                              caret: _textFocus.hasFocus
+                                  ? controller.selectedTextCaret
+                                  : null,
+                              caretColor: controller.selectedTextColor,
+                              caretOn: _caretOn,
                             ),
                           ),
                         ),
@@ -749,7 +880,12 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
               child: LayoutBuilder(
                 builder: (context, area) {
                   _syncOrientation(area);
-                  return Center(child: sheet);
+                  return Stack(
+                    children: [
+                      Positioned.fill(child: Center(child: sheet)),
+                      _buildHiddenTextField(),
+                    ],
+                  );
                 },
               ),
             ),
@@ -818,7 +954,7 @@ class _ToolbarStrip extends StatelessWidget {
                   if (controller.hasSelectedText)
                     PixelButton(
                       key: const Key('canvas_text_done_button'),
-                      color: PixelPalette.accent,
+                      color: PixelPalette.ink,
                       onPressed: controller.commitText,
                       child: Text(
                         'DONE',
@@ -829,8 +965,7 @@ class _ToolbarStrip extends StatelessWidget {
                   else
                     PixelButton(
                       key: const Key('canvas_text_button'),
-                      onPressed: () =>
-                          promptAndAddCanvasText(context, controller),
+                      onPressed: controller.beginText,
                       child: const Text('TEXT'),
                     ),
                 ],
@@ -1005,11 +1140,20 @@ class BitmapPainter extends CustomPainter {
 
 class _TextSelectionPainter extends CustomPainter {
   final CanvasTextBounds bounds;
+  final Rect? caret;
+  final Color caretColor;
+  final ValueNotifier<bool> caretOn;
 
   // Screen pixels per bitmap pixel.
   final double scale;
 
-  const _TextSelectionPainter({required this.bounds, required this.scale});
+  _TextSelectionPainter({
+    required this.bounds,
+    required this.scale,
+    required this.caret,
+    required this.caretColor,
+    required this.caretOn,
+  }) : super(repaint: caretOn);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1037,10 +1181,25 @@ class _TextSelectionPainter extends CustomPainter {
     dashed(rect.topRight, rect.bottomRight);
     dashed(rect.bottomRight, rect.bottomLeft);
     dashed(rect.bottomLeft, rect.topLeft);
+    final c = caret;
+    if (c != null && caretOn.value) {
+      canvas.drawRect(
+        Rect.fromLTWH(
+          c.left * scale,
+          c.top * scale,
+          math.max(2.0, c.width * scale),
+          c.height * scale,
+        ),
+        Paint()..color = caretColor,
+      );
+    }
     canvas.restore();
   }
 
   @override
   bool shouldRepaint(covariant _TextSelectionPainter old) =>
-      old.bounds != bounds || old.scale != scale;
+      old.bounds != bounds ||
+      old.scale != scale ||
+      old.caret != caret ||
+      old.caretColor != caretColor;
 }
