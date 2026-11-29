@@ -47,6 +47,7 @@ abstract final class PictoText {
     letterSpacing: -3.44,
     color: PictoPalette.outline,
     height: 1.1,
+    leadingDistribution: TextLeadingDistribution.even,
   );
   static const sendButton = TextStyle(
     fontFamily: 'Dogica',
@@ -54,6 +55,7 @@ abstract final class PictoText {
     letterSpacing: -3.34,
     color: PictoPalette.outline,
     height: 1.1,
+    leadingDistribution: TextLeadingDistribution.even,
   );
   static const handle = TextStyle(
     fontFamily: 'Minecraft',
