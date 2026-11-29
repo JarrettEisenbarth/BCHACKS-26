@@ -283,6 +283,8 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Encrypted sketch sent to Bob'), findsOneWidget);
+        expect(find.byKey(const Key('pixel_send')), findsNothing);
+        expect(find.text('To @Bob'), findsOneWidget);
         final sentMsg = session.rawWireMessages.first;
         expect(sentMsg.encrypted, isTrue);
         expect(jsonEncode(sentMsg.toJson()), isNot(contains('"rle"')));
@@ -305,9 +307,6 @@ void main() {
           drawing: sampleSketch(0.2, 0.2, 0.7, 0.7, inkIndex: 4).toJson(),
         );
         await session.simulateIncomingMessage(bobE2ee);
-        await tester.pumpAndSettle();
-
-        await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
 
         // Both our own sent message ("To @Bob") and received ("From @Bob") appear.

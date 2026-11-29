@@ -122,14 +122,14 @@ class MessengerController extends ChangeNotifier {
     }
   }
 
-  Future<void> sendSketch() async {
-    if (!canvas.hasContent || _isSending) return;
+  Future<bool> sendSketch() async {
+    if (!canvas.hasContent || _isSending) return false;
     final payload = canvas.toPayload();
-    if (payload.isEmpty) return;
+    if (payload.isEmpty) return false;
     if (payload.encodedSize > kMaxEncodedBytes) {
       SoundEffects.play(Sfx.error, interrupt: true);
       emitNotice('Sketch too detailed to send over the mesh — simplify it');
-      return;
+      return false;
     }
 
     final target = selectedRecipient;
@@ -154,9 +154,11 @@ class MessengerController extends ChangeNotifier {
           duration: const Duration(seconds: 3),
         );
       }
+      return true;
     } catch (e) {
       SoundEffects.play(Sfx.error, interrupt: true);
       emitNotice('Could not send sketch: $e');
+      return false;
     } finally {
       _isSending = false;
       notifyListeners();

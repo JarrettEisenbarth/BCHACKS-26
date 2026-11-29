@@ -13,11 +13,13 @@ import '../retro_bevel.dart';
 /// and landscape orientations.
 class PictoDrawScreen extends StatefulWidget {
   final VoidCallback onTapRecipient;
+  final VoidCallback onSend;
   final Widget bottomMenu;
 
   const PictoDrawScreen({
     super.key,
     required this.onTapRecipient,
+    required this.onSend,
     required this.bottomMenu,
   });
 
@@ -197,7 +199,7 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
             onPressed: canSend
                 ? () {
                     _toolPress();
-                    ctrl.sendSketch();
+                    widget.onSend();
                   }
                 : null,
             child: PictoIconLabel(
