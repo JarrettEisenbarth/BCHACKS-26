@@ -582,6 +582,34 @@ void main() {
       },
     );
 
+    testWidgets('home uses the extra width on a large landscape display', (
+      WidgetTester tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1024, 1366);
+      addTearDown(tester.view.reset);
+
+      final alice = await LocalUser.generate(name: 'Alice');
+      final session = FakeMessengerSession(alice);
+      addTearDown(session.disposeSession);
+
+      final preview = find.byKey(const Key('home_no_sketch'));
+      final draw = find.byKey(const Key('home_draw'));
+      final nav = find.byKey(const Key('nav_home'));
+      await tester.pumpWidget(PixelApp(injectedSession: session));
+      await tester.pumpAndSettle();
+      expect(tester.getRect(preview).bottom, lessThan(tester.getRect(draw).top));
+      expect(tester.getRect(draw).bottom, lessThan(tester.getRect(nav).top));
+
+      tester.view.physicalSize = const Size(1440, 900);
+      await tester.pumpAndSettle();
+      final drawRect = tester.getRect(draw);
+      expect(tester.getRect(preview).right, lessThan(drawRect.left));
+      expect(drawRect.width, greaterThan(380));
+      expect(drawRect.right, lessThan(tester.getRect(nav).left));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets(
       'landscape layout renders Home, Draw, Inbox, and Settings without overflow',
       (WidgetTester tester) async {
