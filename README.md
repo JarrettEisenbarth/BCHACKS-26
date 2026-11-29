@@ -1,10 +1,10 @@
-# Ditto Flutter Quickstart
+# Mesh Sketch
 
-Flutter app that demonstrates the Ditto SDK on iOS, Android, macOS, Windows, and web.
+Mesh Sketch is a Pictochat-inspired Flutter app for sending drawings to nearby devices. It uses Ditto for peer-to-peer sync, so sketches can travel between nearby devices without internet access once the app is set up.
 
-See [flutter_app/README.md](flutter_app/README.md) for setup and how to run it.
+Leave a sketch broadcasting to nearby peers, or pick a contact to send an end-to-end encrypted drawing. The inbox keeps sketches in one-on-one threads where you can reply with another drawing.
 
-Ditto credentials come from the [Ditto Portal](https://portal.ditto.live/). Copy `.env.sample` to `flutter_app/.env` and fill in the database id, development token, and server URL.
+See the [app README](flutter_app/README.md) for setup, tests, and how to try offline sync on two devices.
 
 ## License
 
