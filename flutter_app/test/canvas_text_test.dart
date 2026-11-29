@@ -230,17 +230,18 @@ void main() {
     }
 
     Future<void> tapDone(WidgetTester tester) async {
-      final done = find.byKey(const Key('canvas_text_done_button'));
-      await tester.ensureVisible(done);
-      await tester.pumpAndSettle();
-      await tester.tap(done);
+      tester
+          .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+          .controller
+          .commitText();
       await tester.pump();
     }
 
     Future<void> tapTextButton(WidgetTester tester) async {
-      await tester.ensureVisible(find.byKey(const Key('canvas_text_button')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('canvas_text_button')));
+      tester
+          .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+          .controller
+          .beginText();
       await tester.pump();
     }
 
@@ -363,7 +364,6 @@ void main() {
               child: DrawingCanvas(
                 controller: c,
                 adaptiveOrientation: true,
-                showToolbar: false,
                 fullBleed: true,
               ),
             ),

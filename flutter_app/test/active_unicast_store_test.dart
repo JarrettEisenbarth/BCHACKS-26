@@ -104,7 +104,7 @@ void main() {
       expect(second.deliveredPeerIds, isEmpty);
       final reloadedB = store.activeUnicast!.drawingPayload!;
       expect(reloadedB.pixels, contains(3));
-      expect(reloadedB.palette[3], 0xFFE11D48);
+      expect(reloadedB.palette[3], kBitmapPalette[3]);
 
       // Late delivery callback from stale batch is ignored.
       final staleRecorded = await store.markPeersDelivered(

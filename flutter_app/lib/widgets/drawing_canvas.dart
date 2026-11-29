@@ -20,18 +20,22 @@ const int kDrawHereGuideHeight = 257;
 /// Sketch paper color (bitmap palette index 0).
 const Color kPaperColor = Color(0xFFFAFBFD);
 
-/// Ink swatches, tuned for high contrast on [kPaperColor].
+/// Ink swatches, matching the Pictochat Figma palette (14 inks).
 const List<Color> kSketchInkPalette = [
-  Color(0xFF0F172A), // Charcoal
-  Color(0xFF1D4ED8), // Cobalt
-  Color(0xFFE11D48), // Crimson
-  Color(0xFF059669), // Emerald
-  Color(0xFFD97706), // Amber
-  Color(0xFF7C3AED), // Violet
-  Color(0xFF0EA5E9), // Sky
-  Color(0xFFDB2777), // Pink
-  Color(0xFF65A30D), // Lime
-  Color(0xFF78350F), // Brown
+  Color(0xFF000000), // Black
+  Color(0xFF696969), // Gray
+  Color(0xFFFF3333), // Red
+  Color(0xFFF58941), // Orange
+  Color(0xFFF8D64F), // Yellow
+  Color(0xFFA3FA70), // Lime
+  Color(0xFF2B9A50), // Green
+  Color(0xFF2AECF3), // Cyan
+  Color(0xFF227FEA), // Blue
+  Color(0xFF846AF7), // Indigo
+  Color(0xFFAE38F8), // Violet
+  Color(0xFFF482C8), // Pink
+  Color(0xFF994623), // Brown
+  Color(0xFFFFFFFF), // White
 ];
 
 /// Max characters per text item.
@@ -71,6 +75,9 @@ class _Stroke extends _Op {
   _Stroke(this.index, this.diameter, this.points);
 }
 
+/// Wipes everything before it (undoable clear).
+class _Clear extends _Op {}
+
 class _TextItem extends _Op {
   String text;
   TextMask mask;
@@ -93,8 +100,9 @@ typedef CanvasTextBounds = ({Offset center, Size size, double rotation});
 
 /// Holds bitmap drawing state for [DrawingCanvas].
 ///
-/// Strokes and text are kept locally so undo can replay them over [_base]
-/// (blank, or a loaded payload); only the flattened bitmap is ever sent.
+/// Strokes and text are kept locally so undo/redo can replay them over
+/// [_base] (blank, or a loaded payload); only the flattened bitmap is ever
+/// sent.
 ///
 /// New text stays selected (movable, recolorable) until [commitText] or the
 /// next stroke.
@@ -108,6 +116,7 @@ class DrawingCanvasController extends ChangeNotifier {
   Uint8List _base = Uint8List(kBitmapWidth * kBitmapHeight);
   Uint8List _pixels = Uint8List(kBitmapWidth * kBitmapHeight);
   final List<_Op> _ops = [];
+  final List<_Op> _redo = [];
   _Stroke? _active;
   _TextItem? _selected;
 
@@ -115,6 +124,8 @@ class DrawingCanvasController extends ChangeNotifier {
   // every stroke.
   Uint8List? _belowSelected;
   int _selectedIndex = 1;
+  int _lastInkIndex = 1;
+  bool _eyedropper = false;
   double _selectedDiameter = kBrushSizes[1].diameter;
   int _revision = 0;
   int _contentRevision = -1;
@@ -128,6 +139,7 @@ class DrawingCanvasController extends ChangeNotifier {
   int get strokeCount => _ops.whereType<_Stroke>().length;
   int get textCount => _ops.whereType<_TextItem>().length;
   bool get canUndo => _ops.isNotEmpty || _active != null;
+  bool get canRedo => _redo.isNotEmpty;
   bool get hasSelectedText => _selected != null;
   String? get selectedText => _selected?.text;
   double get selectedTextScale => _selected?.scale ?? 1;
@@ -171,6 +183,8 @@ class DrawingCanvasController extends ChangeNotifier {
   }
 
   bool get isEraser => _selectedIndex == 0;
+  bool get isEyedropper => _eyedropper;
+  int get selectedInkIndex => _selectedIndex;
   double get selectedDiameter => _selectedDiameter;
   Color get selectedColor => Color(kBitmapPalette[_selectedIndex]);
 
@@ -188,17 +202,35 @@ class DrawingCanvasController extends ChangeNotifier {
       (c) => c.toARGB32() == color.toARGB32(),
     );
     if (i < 0) return;
-    _recolorSelected(i + 1);
-    if (_selectedIndex == i + 1) return;
-    _selectedIndex = i + 1;
+    final nextIndex = i + 1;
+    _recolorSelected(nextIndex);
+    if (_selectedIndex == nextIndex && !_eyedropper) return;
+    _selectedIndex = nextIndex;
+    _lastInkIndex = nextIndex;
+    _eyedropper = false;
+    _bumpAndNotify();
+  }
+
+  void selectPen() {
+    _recolorSelected(_lastInkIndex);
+    if (_selectedIndex != 0 && !_eyedropper) return;
+    _selectedIndex = _lastInkIndex;
+    _eyedropper = false;
     _bumpAndNotify();
   }
 
   /// With text selected this knocks it out in paper color.
   void selectEraser() {
     _recolorSelected(0);
-    if (_selectedIndex == 0) return;
+    if (_selectedIndex == 0 && !_eyedropper) return;
     _selectedIndex = 0;
+    _eyedropper = false;
+    _bumpAndNotify();
+  }
+
+  void setEyedropper(bool on) {
+    if (_eyedropper == on) return;
+    _eyedropper = on;
     _bumpAndNotify();
   }
 
@@ -231,6 +263,7 @@ class DrawingCanvasController extends ChangeNotifier {
       scale: 3,
     );
     _belowSelected = Uint8List.fromList(_pixels);
+    _redo.clear();
     _ops.add(item);
     _selected = item;
     _restampSelected();
@@ -324,21 +357,30 @@ class DrawingCanvasController extends ChangeNotifier {
         ccw ? Offset(p.dy, w - p.dx) : Offset(h - p.dy, p.dx);
 
     _base = _rotatePixels(_base, w, h, ccw);
-    for (var i = 0; i < _ops.length; i++) {
-      switch (_ops[i]) {
+    _Stroke rotateStroke(_Stroke s) =>
+        _Stroke(s.index, s.diameter, s.points.map(rotatePoint).toList());
+    _Op rotateOp(_Op op) {
+      switch (op) {
         case _Stroke s:
-          _ops[i] =
-              _Stroke(s.index, s.diameter, s.points.map(rotatePoint).toList());
+          return rotateStroke(s);
         case _TextItem t:
           t.center = rotatePoint(t.center);
           t.rotation =
               (t.rotation + (ccw ? -math.pi / 2 : math.pi / 2)) % (2 * math.pi);
+          return t;
+        case _Clear c:
+          return c;
+      }
+    }
+
+    for (final list in [_ops, _redo]) {
+      for (var i = 0; i < list.length; i++) {
+        list[i] = rotateOp(list[i]);
       }
     }
     final active = _active;
     if (active != null) {
-      _active = _Stroke(active.index, active.diameter,
-          active.points.map(rotatePoint).toList());
+      _active = rotateStroke(active);
     }
     _width = h;
     _height = w;
@@ -367,6 +409,21 @@ class DrawingCanvasController extends ChangeNotifier {
     if (canvasSize.width <= 0 || canvasSize.height <= 0) return;
     commitText();
     final p = _toBitmap(localPosition, canvasSize);
+    if (_eyedropper) {
+      final px = p.dx.floor().clamp(0, _width - 1);
+      final py = p.dy.floor().clamp(0, _height - 1);
+      final sampled = _pixels[py * _width + px];
+      _eyedropper = false;
+      if (sampled == 0) {
+        _selectedIndex = 0;
+      } else {
+        _selectedIndex = sampled;
+        _lastInkIndex = sampled;
+      }
+      _bumpAndNotify();
+      return;
+    }
+    _redo.clear();
     _active = _Stroke(_selectedIndex, _selectedDiameter, [p]);
     _stamp(_pixels, p, p, _selectedDiameter, _selectedIndex);
     _bumpAndNotify();
@@ -409,19 +466,38 @@ class DrawingCanvasController extends ChangeNotifier {
     if (_ops.isEmpty) return;
     final last = _ops.removeLast();
     if (identical(last, _selected)) _selected = null;
+    _redo.add(last);
+    _rebuild();
+  }
+
+  void redo() {
+    if (_redo.isEmpty) return;
+    commitText();
+    _ops.add(_redo.removeLast());
+    _rebuild();
+  }
+
+  /// Clears the canvas as an undoable step (so Undo restores the sketch).
+  void clearUndoable() {
+    if (!hasContent && _active == null) return;
+    _active = null;
+    _selected = null;
+    _redo.clear();
+    _ops.add(_Clear());
     _rebuild();
   }
 
   void clear() {
     _active = null;
     _ops.clear();
+    _redo.clear();
     _selected = null;
     _base = Uint8List(_width * _height);
     _rebuild();
   }
 
   /// Replaces the canvas with [payload] (e.g. to edit the active main
-  /// unicast). Colors are mapped to the nearest local palette entry; other
+  /// broadcast). Colors are mapped to the nearest local palette entry; other
   /// sizes are nearest-neighbor resampled. Undo cannot go past the load.
   void loadPayload(DrawingPayload payload) {
     final remap = [
@@ -437,6 +513,7 @@ class DrawingCanvasController extends ChangeNotifier {
     }
     _active = null;
     _ops.clear();
+    _redo.clear();
     _selected = null;
     _base = base;
     _rebuild();
@@ -496,6 +573,8 @@ class DrawingCanvasController extends ChangeNotifier {
           rotation: t.rotation,
           index: t.index,
         );
+      case _Clear():
+        pixels.fillRange(0, pixels.length, 0);
     }
   }
 
@@ -556,9 +635,6 @@ class DrawingCanvas extends StatefulWidget {
   /// largest fit. Off by default: the Draw tab stays portrait.
   final bool adaptiveOrientation;
 
-  /// Show the built-in tool strip under the canvas.
-  final bool showToolbar;
-
   /// Edge-to-edge sheet with no rounded frame (for full-screen layouts).
   final bool fullBleed;
 
@@ -570,7 +646,6 @@ class DrawingCanvas extends StatefulWidget {
     super.key,
     required this.controller,
     this.adaptiveOrientation = false,
-    this.showToolbar = true,
     this.fullBleed = false,
     this.showDrawHereGuide = false,
   });
@@ -889,10 +964,6 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                 },
               ),
             ),
-            if (widget.showToolbar) ...[
-              const SizedBox(height: 8),
-              _ToolbarStrip(controller: controller),
-            ],
           ],
         );
       },
@@ -900,170 +971,6 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   }
 }
 
-class _ToolbarStrip extends StatelessWidget {
-  final DrawingCanvasController controller;
-
-  const _ToolbarStrip({required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
-    return PixelBox(
-      shadow: 2,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (var i = 0; i < kSketchInkPalette.length; i++) ...[
-                    _ColorSwatchButton(
-                      key: Key('ink_swatch_$i'),
-                      color: kSketchInkPalette[i],
-                      selected: !controller.isEraser &&
-                          controller.selectedColor.toARGB32() ==
-                              kSketchInkPalette[i].toARGB32(),
-                      onTap: () => controller.selectColor(kSketchInkPalette[i]),
-                    ),
-                    SizedBox(width: px(2)),
-                  ],
-                  PixelButton(
-                    key: const Key('canvas_eraser_button'),
-                    color: controller.isEraser
-                        ? PixelPalette.surface
-                        : PixelPalette.panel,
-                    onPressed: controller.selectEraser,
-                    child: const Text('ERASE'),
-                  ),
-                  SizedBox(width: px(3)),
-                  for (final brush in kBrushSizes) ...[
-                    _BrushSizeButton(
-                      key: Key('brush_${brush.label.toLowerCase()}'),
-                      diameter: brush.diameter,
-                      selected: controller.selectedDiameter == brush.diameter,
-                      activeColor: controller.isEraser
-                          ? PixelPalette.muted
-                          : controller.selectedColor,
-                      onTap: () => controller.selectDiameter(brush.diameter),
-                    ),
-                    SizedBox(width: px(2)),
-                  ],
-                  SizedBox(width: px(1)),
-                  if (controller.hasSelectedText)
-                    PixelButton(
-                      key: const Key('canvas_text_done_button'),
-                      color: PixelPalette.ink,
-                      onPressed: controller.commitText,
-                      child: Text(
-                        'DONE',
-                        style:
-                            PixelText.label.copyWith(color: PixelPalette.paper),
-                      ),
-                    )
-                  else
-                    PixelButton(
-                      key: const Key('canvas_text_button'),
-                      onPressed: controller.beginText,
-                      child: const Text('TEXT'),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          SizedBox(width: px(2)),
-          SizedBox(width: px(2)),
-          PixelButton(
-            key: const Key('canvas_undo_button'),
-            onPressed: controller.canUndo ? controller.undo : null,
-            child: const Text('UNDO'),
-          ),
-          SizedBox(width: px(2)),
-          PixelButton(
-            key: const Key('canvas_clear_button'),
-            onPressed: controller.hasContent || controller.canUndo
-                ? controller.clear
-                : null,
-            child: const Text('CLR'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ColorSwatchButton extends StatelessWidget {
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _ColorSwatchButton({
-    super.key,
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: PixelBox(
-        pressed: selected,
-        color: color,
-        borderColor: selected ? PixelPalette.accent : PixelPalette.outline,
-        border: selected ? 2 : 1,
-        padding: EdgeInsets.zero,
-        child: SizedBox.square(dimension: px(14)),
-      ),
-    );
-  }
-}
-
-class _BrushSizeButton extends StatelessWidget {
-  final double diameter;
-  final bool selected;
-  final Color activeColor;
-  final VoidCallback onTap;
-
-  const _BrushSizeButton({
-    super.key,
-    required this.diameter,
-    required this.selected,
-    required this.activeColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: PixelBox(
-        pressed: selected,
-        color: selected ? PixelPalette.surface : PixelPalette.panel,
-        padding: const EdgeInsets.all(2),
-        child: SizedBox.square(
-          dimension: px(12),
-          child: Center(
-            child: SizedBox.square(
-              dimension: px(diameter),
-              child: ColoredBox(color: activeColor),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Paints a palette-indexed bitmap scaled into [targetRect] (or the whole
-/// canvas) with crisp, non-antialiased pixels. Shared by [DrawingCanvas] and
-/// read-only previews.
 class BitmapPainter extends CustomPainter {
   final Uint8List pixels;
   final int width;

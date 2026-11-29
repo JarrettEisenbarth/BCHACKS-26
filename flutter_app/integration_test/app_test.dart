@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart' show Key;
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -18,14 +18,14 @@ void main() {
       await app.main();
       await tester.pumpAndSettle(const Duration(seconds: 10));
 
+      expect(find.byKey(const Key('nav_home')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('nav_draw')));
+      await tester.pumpAndSettle();
       expect(find.byKey(const Key('sketch_canvas_surface')), findsOneWidget);
-      expect(find.byKey(const Key('pixel_open_chat')), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('pixel_burger')));
+      await tester.tap(find.byKey(const Key('nav_settings')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('pixel_menu_settings')));
-      await tester.pumpAndSettle();
-
       expect(find.byKey(const Key('sync_active_switch')), findsOneWidget);
     });
   });
