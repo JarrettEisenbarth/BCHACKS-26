@@ -70,10 +70,10 @@
                 android:value="Mesh Background Sync" />
             <meta-data
                 android:name="notificationTitle"
-                android:value="Mesh Sketch" />
+                android:value="Mesh Sketch - Background Sync Active" />
             <meta-data
                 android:name="notificationText"
-                android:value="Syncing sketches with nearby peers" />
+                android:value="Keeps Bluetooth &amp; local mesh running to send and receive sketches while in the background." />
         </service>
     </application>
 </manifest>
