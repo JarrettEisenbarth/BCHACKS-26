@@ -718,6 +718,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   void initState() {
     super.initState();
     _seenEditRequest = widget.controller.textEditRequest;
+    _appliedZoom = widget.controller.zoom;
     widget.controller.addListener(_onControllerChanged);
     _textFocus.addListener(_onFocusChanged);
   }
