@@ -789,6 +789,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
           controller.requestTextEdit();
         } else {
           _closeKeyboard();
+          controller.commitText();
         }
       },
       onScaleStart: (_) => _rebaseline(null),
