@@ -219,7 +219,7 @@ class DrawingCanvasController extends ChangeNotifier {
   }
 
   /// Replaces the canvas with [payload] (e.g. to edit the active main
-  /// unicast). Colors are mapped to the nearest local palette entry; other
+  /// broadcast). Colors are mapped to the nearest local palette entry; other
   /// sizes are nearest-neighbor resampled. Undo cannot go past the load.
   void loadPayload(DrawingPayload payload) {
     final remap = [
