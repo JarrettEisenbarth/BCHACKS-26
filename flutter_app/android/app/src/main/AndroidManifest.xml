@@ -22,6 +22,11 @@
     <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
         android:usesPermissionFlags="neverForLocation"
         tools:targetApi="tiramisu" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"
+        tools:targetApi="upside_down_cake" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"
+        tools:targetApi="tiramisu" />
 
     <application
         android:label="flutter_quickstart"
@@ -54,5 +59,21 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <service
+            android:name="com.ditto.internal.transports.foregroundservice.InternalDefaultDittoForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice"
+            android:stopWithTask="true">
+            <meta-data
+                android:name="notificationChannelName"
+                android:value="Mesh Background Sync" />
+            <meta-data
+                android:name="notificationTitle"
+                android:value="Mesh Sketch - Background Sync Active" />
+            <meta-data
+                android:name="notificationText"
+                android:value="Keeps Bluetooth &amp; local mesh running to send and receive sketches while in the background." />
+        </service>
     </application>
 </manifest>

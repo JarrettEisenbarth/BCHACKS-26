@@ -9,8 +9,8 @@ import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'messenger_session.dart';
 import 'theme.dart';
-import 'ui/pixel_box.dart';
 import 'ui/pixel_theme.dart';
+import 'ui/retro_window.dart';
 import 'widgets/drawing_canvas.dart';
 
 /// Summary and chronological message history for an individual 1-on-1 peer chat.
@@ -32,6 +32,9 @@ class ChatThread {
     required this.messages,
     required this.unreadCount,
   });
+
+  String get handle =>
+      displayName.startsWith('@') ? displayName : '@$displayName';
 
   Message? get latestMessage => messages.isEmpty ? null : messages.last;
 }
@@ -139,8 +142,8 @@ class MessengerController extends ChangeNotifier {
         );
       } else {
         final action = result.replacedPreviousUnicast
-            ? 'Main unicast updated'
-            : 'Main unicast set';
+            ? 'Broadcast updated'
+            : 'Broadcast set';
         final n = result.recipientCount;
         emitNotice(
           n == 0
@@ -161,12 +164,12 @@ class MessengerController extends ChangeNotifier {
     final payload = session.activeUnicast?.drawingPayload;
     if (payload == null) return;
     canvas.loadPayload(payload);
-    emitNotice('Loaded active unicast onto canvas');
+    emitNotice('Loaded active broadcast onto canvas');
   }
 
   Future<void> clearActiveUnicast() async {
     await session.clearActiveUnicast();
-    emitNotice('Cleared active unicast');
+    emitNotice('Cleared active broadcast');
   }
 
   Future<void> dismissMessage(Message message) async {
@@ -180,7 +183,7 @@ class MessengerController extends ChangeNotifier {
     }
     notifyListeners();
     await session.deleteMessage(message);
-    emitNotice(isOwnUnicast ? 'Cleared active unicast' : 'Sketch deleted');
+    emitNotice(isOwnUnicast ? 'Cleared active broadcast' : 'Sketch deleted');
   }
 
   Future<void> saveDisplayName() async {
@@ -412,7 +415,7 @@ class _MessengerAppHostState extends State<MessengerAppHost> {
       debugShowCheckedModeBanner: false,
       theme: buildMeshSketchTheme(),
       builder: (context, child) => DefaultTextStyle(
-        style: PixelText.body,
+        style: PictoText.body,
         child: ctrl != null
             ? MessengerScope(controller: ctrl, child: child!)
             : child!,
@@ -420,22 +423,25 @@ class _MessengerAppHostState extends State<MessengerAppHost> {
       home: ctrl != null
           ? widget.home
           : ColoredBox(
-              color: PixelPalette.surface,
+              color: PictoPalette.background,
               child: SafeArea(
                 child: Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: PixelBox(
-                      borderColor: _initError != null
-                          ? PixelPalette.danger
-                          : PixelPalette.outline,
-                      padding: const EdgeInsets.all(8),
-                      child: Text(
-                        _initError != null
-                            ? 'COULD NOT INITIALIZE DITTO\n\n$_initError'
-                            : 'STARTING MESH RADIO...',
-                        textAlign: TextAlign.center,
-                        style: PixelText.body,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 360),
+                      child: RetroWindow(
+                        title: 'Mesh Sketch',
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Text(
+                            _initError != null
+                                ? "Couldn't start Ditto.\n\n$_initError"
+                                : 'Starting mesh radio...',
+                            textAlign: TextAlign.center,
+                            style: PictoText.body,
+                          ),
+                        ),
                       ),
                     ),
                   ),

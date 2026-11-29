@@ -9,19 +9,22 @@ import 'package:flutter_quickstart/drawing_model.dart';
 import 'package:flutter_quickstart/mesh_config.dart';
 import 'package:flutter_quickstart/mesh_peer_resolver.dart';
 import 'package:flutter_quickstart/message.dart';
+import 'package:flutter_quickstart/ui/pictochat/settings_screen.dart';
 import 'package:flutter_quickstart/ui/pixel_app.dart';
+import 'package:flutter_quickstart/ui/retro_bevel.dart';
 import 'package:flutter_quickstart/user.dart';
+import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
 
-import 'widget_test.dart' show FakeMessengerSession, sampleSketch;
+import 'support/fake_messenger_session.dart';
 
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  group('PixelApp genuine functionality', () {
+  group('PixelApp Pictochat UI', () {
     testWidgets(
-      'sets main unicast from canvas, broadcasts to nearby peers, and edits/clears active intro',
+      'starts on Home, navigates to Draw, broadcasts to nearby peers, and edits/clears active intro',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(420, 900);
@@ -38,7 +41,14 @@ void main() {
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
 
-        expect(find.text('MESH · 0'), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_name'))).data,
+          'Alice',
+        );
+        await tester.tap(find.byKey(const Key('home_draw')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Mesh (0)'), findsOneWidget);
 
         await tester.drag(
           find.byKey(const Key('sketch_canvas_surface')),
@@ -51,10 +61,10 @@ void main() {
 
         expect(session.activeUnicast, isNotNull);
         expect(
-          find.text('Main unicast set — broadcasting to all new peers'),
+          find.text('Broadcast set — broadcasting to all new peers'),
           findsOneWidget,
         );
-        expect(find.text('INTRO · 0'), findsOneWidget);
+        expect(find.text('Broadcast (0)'), findsOneWidget);
 
         await session.setNearbyP2pPeers([
           DiscoveredMeshPeer(
@@ -69,7 +79,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(session.rawWireMessages.length, 1);
-        expect(find.text('INTRO · 1'), findsOneWidget);
+        expect(find.text('Broadcast (1)'), findsOneWidget);
         expect(find.text('SYNC:1'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('pixel_recipient_button')));
@@ -77,7 +87,13 @@ void main() {
 
         await tester.tap(find.byKey(const Key('pixel_edit_unicast')));
         await tester.pumpAndSettle();
-        expect(find.text('Draw with your finger'), findsNothing);
+        expect(
+          tester
+              .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+              .controller
+              .hasContent,
+          isTrue,
+        );
 
         await tester.tap(find.byKey(const Key('pixel_recipient_button')));
         await tester.pumpAndSettle();
@@ -85,7 +101,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(session.activeUnicast, isNull);
-        expect(find.text('MESH · 1'), findsOneWidget);
+        expect(find.text('Mesh (1)'), findsOneWidget);
 
         await tester.pump(const Duration(seconds: 3));
         await tester.pumpAndSettle();
@@ -93,7 +109,57 @@ void main() {
     );
 
     testWidgets(
-      'opens slide-out chat drawer, marks messages seen, replies with E2EE sketch, and decrypts incoming E2EE',
+      'home status shows counts and latest received sketch',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('home_no_sketch')), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_unread'))).data,
+          '0 unread',
+        );
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_nearby'))).data,
+          '0 nearby',
+        );
+        expect(find.byKey(const Key('home_inbox')), findsOneWidget);
+        expect(find.byKey(const Key('home_settings')), findsNothing);
+
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'home-latest-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sampleSketch(0.1, 0.1, 0.8, 0.8).toJson(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('home_no_sketch')), findsNothing);
+        expect(find.byKey(const Key('home_latest_sketch')), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_unread'))).data,
+          '1 unread',
+        );
+        expect(find.byKey(const Key('nav_home')), findsOneWidget);
+        expect(find.byKey(const Key('nav_inbox')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'inbox windows mark seen, maximize to viewer, reply E2EE, and show sent messages',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(420, 900);
@@ -123,24 +189,40 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('CHAT (1)'), findsOneWidget);
-
-        await tester.tap(find.byKey(const Key('pixel_open_chat')));
+        // Enter Draw first so bottom menu unread badge is visible.
+        await tester.tap(find.byKey(const Key('home_draw')));
         await tester.pumpAndSettle();
+        expect(find.byKey(const Key('nav_inbox_badge')), findsOneWidget);
 
-        await tester.tap(find.byKey(Key('chat_thread_${bob.id}')).first);
+        // Inbox lists one thread per person and leaves the sketch unread.
+        await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
+        expect(find.byKey(Key('inbox_thread_${bob.id}')), findsOneWidget);
+        expect(find.text('@Bob'), findsOneWidget);
+        expect(
+          find.byKey(Key('inbox_thread_badge_${bob.id}')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('nav_inbox_badge')), findsOneWidget);
 
-        expect(find.byKey(Key('chat_header_title_${bob.id}')), findsOneWidget);
+        // Opening the thread marks it seen and shows the sketch window.
+        await tester.tap(find.byKey(Key('inbox_thread_${bob.id}')));
+        await tester.pumpAndSettle();
+        expect(find.text('From @Bob'), findsOneWidget);
+        expect(find.byKey(const Key('nav_inbox_badge')), findsNothing);
+
+        // Maximize -> viewer with NEARBY badge + REPLY button.
+        await tester.tap(find.byKey(const Key('win_max_bob-intro-1')));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('badge_nearby_bob-intro-1')),
           findsOneWidget,
         );
-        expect(find.text('CHAT (1)'), findsNothing);
 
+        // Reply -> switches to Draw addressed to "@Bob".
         await tester.tap(find.byKey(const Key('reply_message_bob-intro-1')));
         await tester.pumpAndSettle();
-        expect(find.text('TO: Bob'), findsOneWidget);
+        expect(find.text('@Bob'), findsOneWidget);
 
         await tester.drag(
           find.byKey(const Key('sketch_canvas_surface')),
@@ -165,6 +247,7 @@ void main() {
           throwsException,
         );
 
+        // Incoming E2EE message from Bob.
         final bobE2ee = await Message.createEncrypted(
           id: 'bob-e2ee-2',
           sender: bob,
@@ -174,9 +257,15 @@ void main() {
         await session.simulateIncomingMessage(bobE2ee);
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('pixel_open_chat')));
+        await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
 
+        // Both our own sent message ("To @Bob") and received ("From @Bob") appear.
+        expect(find.text('To @Bob'), findsOneWidget);
+        expect(find.text('From @Bob'), findsWidgets);
+
+        await tester.tap(find.byKey(const Key('win_max_bob-e2ee-2')));
+        await tester.pumpAndSettle();
         expect(
           find.byKey(const Key('badge_encrypted_bob-e2ee-2')),
           findsOneWidget,
@@ -188,7 +277,144 @@ void main() {
     );
 
     testWidgets(
-      'burger menu pushes pixel-styled Inbox, Contacts, and Settings pages via PixelSlideRoute',
+      'inbox minimize collapses window and close dismisses message',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'msg-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+          ),
+        );
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(Key('inbox_thread_${bob.id}')));
+        await tester.pumpAndSettle();
+
+        final windowFinder = find.byKey(const Key('inbox_window_msg-1'));
+        expect(windowFinder, findsOneWidget);
+        final expandedHeight = tester.getSize(windowFinder).height;
+
+        // Minimize collapses the body.
+        await tester.tap(find.byKey(const Key('win_min_msg-1')));
+        await tester.pumpAndSettle();
+        final collapsedHeight = tester.getSize(windowFinder).height;
+        expect(collapsedHeight, lessThan(expandedHeight * 0.5));
+
+        // Close dismisses the message.
+        await tester.tap(find.byKey(const Key('win_close_msg-1')));
+        await tester.pumpAndSettle();
+        expect(windowFinder, findsNothing);
+        expect(find.byKey(const Key('inbox_empty_window')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'inbox grid row matches heights when one title wraps',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final longName =
+            await LocalUser.generate(name: 'Bartholomew Montgomery');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        for (final sender in [bob, longName]) {
+          await session.simulateIncomingMessage(
+            Message(
+              id: 'grid-${sender.id}',
+              senderId: sender.id,
+              recipientId: alice.id,
+              senderName: sender.user.name,
+              senderPublicKey: sender.user.publicKey,
+              drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            ),
+          );
+        }
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+
+        final shortTile = find.byKey(Key('inbox_thread_${bob.id}'));
+        final longTile = find.byKey(Key('inbox_thread_${longName.id}'));
+        expect(tester.getTopLeft(shortTile).dy, tester.getTopLeft(longTile).dy);
+        expect(
+          tester.getSize(shortTile).height,
+          tester.getSize(longTile).height,
+        );
+      },
+    );
+
+    testWidgets(
+      'draw palette swatches, pen popover, and disabled zoom buttons work',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('home_draw')));
+        await tester.pumpAndSettle();
+
+        // Disabled tools have null onPressed.
+        for (final k in const ['tool_zoom_in', 'tool_zoom_out']) {
+          final btn = tester.widget<RetroButton>(find.byKey(Key(k)));
+          expect(btn.onPressed, isNull, reason: '$k should be disabled');
+        }
+
+        final canvasCtrl =
+            tester.widget<DrawingCanvas>(find.byType(DrawingCanvas)).controller;
+
+        // Pen popover is the only color picker.
+        await tester.tap(find.byKey(const Key('tool_pen')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pixel_pen_popover')), findsOneWidget);
+        expect(find.byKey(const Key('palette_swatch_2')), findsNothing);
+
+        await tester.tap(find.byKey(const Key('pen_popover_swatch_2')));
+        await tester.pumpAndSettle();
+        expect(canvasCtrl.selectedColor, kSketchInkPalette[2]);
+        expect(find.byKey(const Key('pixel_pen_popover')), findsNothing);
+
+        await tester.tap(find.byKey(const Key('tool_pen')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('pen_size_Bold')));
+        await tester.pumpAndSettle();
+        expect(canvasCtrl.selectedDiameter, kBrushSizes[2].diameter);
+        expect(find.byKey(const Key('pixel_pen_popover')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'settings screen preserves contacts rename, display name, sync toggle, and identity reset',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(420, 900);
@@ -213,34 +439,10 @@ void main() {
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
 
-        // 1. Contacts page -> rename Bob in pixel dialog.
-        await tester.tap(find.byKey(const Key('pixel_burger')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('pixel_menu_contacts')));
+        await tester.tap(find.byKey(const Key('nav_settings')));
         await tester.pumpAndSettle();
 
-        expect(find.text('ADDRESS BOOK'), findsOneWidget);
-        await tester.tap(find.byKey(Key('rename_contact_${bob.id}')));
-        await tester.pumpAndSettle();
-
-        await tester.enterText(
-          find.byKey(const Key('contact_nickname_field')),
-          'Bobby',
-        );
-        await tester.tap(find.byKey(const Key('save_nickname_button')));
-        await tester.pumpAndSettle();
-        expect(session.getContact(bob.id)?.displayName, 'Bobby');
-
-        await tester.tap(find.byKey(const Key('pixel_page_back')));
-        await tester.pumpAndSettle();
-
-        // 2. Settings page -> update display name, toggle sync, reset identity.
-        await tester.tap(find.byKey(const Key('pixel_burger')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('pixel_menu_settings')));
-        await tester.pumpAndSettle();
-
-        expect(find.text('THIS DEVICE'), findsOneWidget);
+        expect(find.text('This device'), findsOneWidget);
         await tester.enterText(
           find.byKey(const Key('display_name_field')),
           'Alice Pixel',
@@ -253,8 +455,39 @@ void main() {
         await tester.pump();
         expect(session.isSyncActive, isFalse);
 
+        // Scroll to contacts card and rename Bob.
+        final settingsScrollable = find
+            .descendant(
+              of: find.byType(PictoSettingsScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        final renameFinder = find.byKey(Key('rename_contact_${bob.id}'));
+        await tester.scrollUntilVisible(
+          renameFinder,
+          200,
+          scrollable: settingsScrollable,
+        );
+        await tester.tap(renameFinder);
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('contact_nickname_field')),
+          'Bobby',
+        );
+        await tester.tap(find.byKey(const Key('save_nickname_button')));
+        await tester.pumpAndSettle();
+        expect(session.getContact(bob.id)?.displayName, 'Bobby');
+
+        // Scroll back up to reset identity button.
+        final resetFinder = find.byKey(const Key('reset_identity_button'));
+        await tester.scrollUntilVisible(
+          resetFinder,
+          -200,
+          scrollable: settingsScrollable,
+        );
         final oldId = session.localUser.id;
-        await tester.tap(find.byKey(const Key('reset_identity_button')));
+        await tester.tap(resetFinder);
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const Key('confirm_reset_identity_button')),
@@ -266,6 +499,50 @@ void main() {
 
         await tester.pump(const Duration(seconds: 3));
         await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'landscape layout renders Home, Draw, Inbox, and Settings without overflow',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(900, 420);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'land-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+          ),
+        );
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('nav_home')), findsOneWidget);
+        expect(find.byKey(const Key('nav_inbox')), findsOneWidget);
+        expect(find.byKey(const Key('nav_settings')), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('home_draw')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.byKey(const Key('nav_settings')));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
       },
     );
   });
