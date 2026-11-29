@@ -114,6 +114,46 @@ void main() {
     );
 
     testWidgets(
+      'failed send plays error sound and keeps the sketch',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final session = FakeMessengerSession(alice)
+          ..sendError = StateError('radio off');
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_draw')));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const Key('sketch_canvas_surface')),
+          const Offset(90, 70),
+        );
+        await tester.pump();
+
+        final played = <Sfx>[];
+        SoundEffects.onPlay = played.add;
+        addTearDown(() => SoundEffects.onPlay = null);
+        await tester.tap(find.byKey(const Key('pixel_send')));
+        await tester.pumpAndSettle();
+
+        expect(played, [Sfx.openHold, Sfx.error]);
+        expect(
+          tester
+              .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+              .controller
+              .hasContent,
+          isTrue,
+        );
+        await tester.pump(const Duration(seconds: 3));
+      },
+    );
+
+    testWidgets(
       'home status shows counts and latest received sketch',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;

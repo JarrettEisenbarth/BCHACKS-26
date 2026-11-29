@@ -8,6 +8,7 @@ import 'drawing_model.dart';
 import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'messenger_session.dart';
+import 'sound_effects.dart';
 import 'theme.dart';
 import 'ui/pixel_theme.dart';
 import 'ui/retro_window.dart';
@@ -126,6 +127,7 @@ class MessengerController extends ChangeNotifier {
     final payload = canvas.toPayload();
     if (payload.isEmpty) return;
     if (payload.encodedSize > kMaxEncodedBytes) {
+      SoundEffects.play(Sfx.error, interrupt: true);
       emitNotice('Sketch too detailed to send over the mesh — simplify it');
       return;
     }
@@ -153,6 +155,7 @@ class MessengerController extends ChangeNotifier {
         );
       }
     } catch (e) {
+      SoundEffects.play(Sfx.error, interrupt: true);
       emitNotice('Could not send sketch: $e');
     } finally {
       _isSending = false;

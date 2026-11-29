@@ -35,14 +35,20 @@ class SoundEffects {
   static final Map<Sfx, AudioPlayer> _players = {};
   static bool _contextSet = false;
 
-  static void play(Sfx sfx) {
+  /// [interrupt] stops any other sound first (e.g. error cuts off the press).
+  static void play(Sfx sfx, {bool interrupt = false}) {
     onPlay?.call(sfx);
     if (!enabled) return;
-    unawaited(_play(sfx));
+    unawaited(_play(sfx, interrupt));
   }
 
-  static Future<void> _play(Sfx sfx) async {
+  static Future<void> _play(Sfx sfx, bool interrupt) async {
     try {
+      if (interrupt) {
+        for (final e in _players.entries) {
+          if (e.key != sfx) unawaited(e.value.stop());
+        }
+      }
       if (!_contextSet) {
         _contextSet = true;
         await AudioPlayer.global.setAudioContext(
