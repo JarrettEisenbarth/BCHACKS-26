@@ -550,5 +550,72 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'inbox shows outgoing broadcast copy in peer thread and closing it keeps the active broadcast',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(
+          alice,
+          meshConfig: const MeshConfig(maxHops: 3, devAllowCloudPeers: false),
+        );
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('home_draw')));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const Key('sketch_canvas_surface')),
+          const Offset(90, 70),
+        );
+        await tester.pump();
+        await tester.tap(find.byKey(const Key('pixel_send')));
+        await tester.pumpAndSettle();
+        expect(session.activeUnicast, isNotNull);
+
+        await session.setNearbyP2pPeers([
+          DiscoveredMeshPeer(
+            userId: bob.id,
+            name: 'Bob',
+            publicKey: bob.user.publicKey,
+            deviceName: 'Pixel 9',
+            hopCount: 1,
+            connectionTypes: const {ConnectionType.bluetooth},
+          ),
+        ]);
+        await tester.pumpAndSettle();
+
+        final wireCopy = session.rawWireMessages.firstWhere(
+          (m) => !m.encrypted && m.recipientId == bob.id,
+        );
+        expect(wireCopy.id, isNotNull);
+
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+
+        final threadTile = find.byKey(Key('inbox_thread_${bob.id}'));
+        expect(threadTile, findsOneWidget);
+        await tester.tap(threadTile);
+        await tester.pumpAndSettle();
+
+        expect(find.text('To @Bob'), findsOneWidget);
+
+        await tester.tap(find.byKey(Key('win_close_${wireCopy.id}')));
+        await tester.pumpAndSettle();
+
+        expect(session.activeUnicast, isNotNull);
+        expect(find.text('Cleared active broadcast'), findsNothing);
+
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }

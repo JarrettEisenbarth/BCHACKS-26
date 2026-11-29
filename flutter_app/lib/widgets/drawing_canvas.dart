@@ -661,6 +661,14 @@ class DrawingCanvas extends StatefulWidget {
 class _DrawingCanvasState extends State<DrawingCanvas> {
   int? _activePointerId;
   bool _guideDismissed = false;
+  double _zoom = 1;
+  Offset _pan = Offset.zero;
+  final Map<int, Offset> _pointers = {};
+  bool _pinching = false;
+  double _pinchStartZoom = 1;
+  Offset _pinchStartPan = Offset.zero;
+  Offset _pinchStartFocal = Offset.zero;
+  double _pinchStartDistance = 1;
 
   // Selected text's transform when the current scale gesture began.
   // Reset whenever the finger count changes, otherwise the text jumps.
@@ -702,6 +710,8 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
       old.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
       _seenEditRequest = widget.controller.textEditRequest;
+      _zoom = 1;
+      _pan = Offset.zero;
     }
   }
 
@@ -783,7 +793,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   // Tap the text to type, tap elsewhere to put the keyboard away.
   Widget _buildTextGestures(Size size, Widget child) {
     final controller = widget.controller;
-    final toBitmap = controller.width / size.width;
+    final toBitmap = controller.width / size.width / _zoom;
     return GestureDetector(
       key: const Key('sketch_text_gestures'),
       behavior: HitTestBehavior.opaque,
@@ -820,6 +830,74 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
       !_guideDismissed &&
       !widget.controller.hasContent;
 
+  void _rebaselinePinch() {
+    final points = _pointers.values.take(2).toList();
+    if (points.length < 2) return;
+    _pinchStartZoom = _zoom;
+    _pinchStartPan = _pan;
+    _pinchStartFocal = (points[0] + points[1]) / 2;
+    _pinchStartDistance = (points[1] - points[0]).distance;
+    if (_pinchStartDistance < 1) _pinchStartDistance = 1;
+  }
+
+  void _snapPinchOut() {
+    if (_zoom >= 1.05) return;
+    _zoom = 1;
+    _pan = Offset.zero;
+  }
+
+  void _onPinchDown(PointerDownEvent event) {
+    _pointers[event.pointer] = event.localPosition;
+    if (_pointers.length == 2 && !widget.controller.hasSelectedText) {
+      if (_activePointerId != null) {
+        _activePointerId = null;
+        widget.controller.cancelActiveStroke();
+      }
+      _pinching = true;
+      _rebaselinePinch();
+      setState(() {});
+    } else if (_pinching && _pointers.length > 2) {
+      _rebaselinePinch();
+    }
+  }
+
+  void _onPinchMove(PointerMoveEvent event, Size viewport) {
+    if (!_pointers.containsKey(event.pointer)) return;
+    _pointers[event.pointer] = event.localPosition;
+    if (!_pinching || _pointers.length < 2) return;
+    final points = _pointers.values.take(2).toList();
+    final focal = (points[0] + points[1]) / 2;
+    final distance = (points[1] - points[0]).distance;
+    final nextZoom =
+        (_pinchStartZoom * distance / _pinchStartDistance).clamp(1.0, 6.0);
+    final scaleRatio = nextZoom / _pinchStartZoom;
+    final nextPan = focal - (_pinchStartFocal - _pinchStartPan) * scaleRatio;
+    final minX = viewport.width * (1 - nextZoom);
+    final minY = viewport.height * (1 - nextZoom);
+    final pan = Offset(
+      nextPan.dx.clamp(minX, 0.0),
+      nextPan.dy.clamp(minY, 0.0),
+    );
+    if (nextZoom == _zoom && pan == _pan) return;
+    setState(() {
+      _zoom = nextZoom;
+      _pan = pan;
+    });
+  }
+
+  void _onPinchEnd(PointerEvent event) {
+    _pointers.remove(event.pointer);
+    if (!_pinching) return;
+    if (_pointers.length >= 2) {
+      _rebaselinePinch();
+      return;
+    }
+    final hadZoom = _zoom != 1 || _pan != Offset.zero;
+    _snapPinchOut();
+    if (_pointers.isEmpty) _pinching = false;
+    if (hadZoom != (_zoom != 1 || _pan != Offset.zero)) setState(() {});
+  }
+
   void _syncOrientation(BoxConstraints area) {
     if (!widget.adaptiveOrientation ||
         !area.hasBoundedWidth ||
@@ -836,6 +914,8 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
         _activePointerId = null;
         widget.controller.endStroke();
       }
+      _zoom = 1;
+      _pan = Offset.zero;
       widget.controller.setLandscape(landscape);
     });
   }
@@ -912,7 +992,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                   key: const Key('sketch_canvas_surface'),
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: (event) {
-                    if (_activePointerId != null) return;
+                    if (_pinching || _activePointerId != null) return;
                     _activePointerId = event.pointer;
                     _guideDismissed = true;
                     controller.startStroke(event.localPosition, size);
@@ -959,9 +1039,28 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
               child: LayoutBuilder(
                 builder: (context, area) {
                   _syncOrientation(area);
+                  final viewport = Size(area.maxWidth, area.maxHeight);
                   return Stack(
                     children: [
-                      Positioned.fill(child: Center(child: sheet)),
+                      Positioned.fill(
+                        child: ClipRect(
+                          child: Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: _onPinchDown,
+                            onPointerMove: (event) =>
+                                _onPinchMove(event, viewport),
+                            onPointerUp: _onPinchEnd,
+                            onPointerCancel: _onPinchEnd,
+                            child: Transform(
+                              key: const Key('sketch_zoom_transform'),
+                              transform: Matrix4.identity()
+                                ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
+                                ..scaleByDouble(_zoom, _zoom, _zoom, 1),
+                              child: Center(child: sheet),
+                            ),
+                          ),
+                        ),
+                      ),
                       _buildHiddenTextField(),
                     ],
                   );
