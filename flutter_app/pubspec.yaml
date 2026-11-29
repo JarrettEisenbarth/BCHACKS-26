@@ -71,6 +71,8 @@ flutter:
   assets:
     # environment file for Ditto Config values
     - .env
+    # "Draw here!" hint shown on a blank canvas
+    - assets/draw_here_guide.png
 
   #   - images/a_dot_burr.jpeg
   #   - images/a_dot_ham.jpeg

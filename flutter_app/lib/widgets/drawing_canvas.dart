@@ -7,6 +7,13 @@ import '../drawing_model.dart';
 import '../ui/pixel_box.dart';
 import '../ui/pixel_theme.dart';
 
+/// Faint "Draw here!" hint shown on a blank canvas until the first touch.
+/// Pre-extracted from the white background at bitmap resolution (1 image px =
+/// 1 canvas px) so it lines up with the drawing grid.
+const String kDrawHereGuideAsset = 'assets/draw_here_guide.png';
+const int kDrawHereGuideWidth = 256;
+const int kDrawHereGuideHeight = 257;
+
 /// Sketch paper color (bitmap palette index 0).
 const Color kPaperColor = Color(0xFFFAFBFD);
 
@@ -315,12 +322,17 @@ class DrawingCanvas extends StatefulWidget {
   /// Edge-to-edge sheet with no rounded frame (for full-screen layouts).
   final bool fullBleed;
 
+  /// Show the [kDrawHereGuideAsset] hint (25% opacity, centered) on a blank
+  /// canvas; it disappears for good as soon as someone touches the canvas.
+  final bool showDrawHereGuide;
+
   const DrawingCanvas({
     super.key,
     required this.controller,
     this.adaptiveOrientation = false,
     this.showToolbar = true,
     this.fullBleed = false,
+    this.showDrawHereGuide = false,
   });
 
   @override
@@ -329,6 +341,12 @@ class DrawingCanvas extends StatefulWidget {
 
 class _DrawingCanvasState extends State<DrawingCanvas> {
   int? _activePointerId;
+  bool _guideDismissed = false;
+
+  bool get _guideVisible =>
+      widget.showDrawHereGuide &&
+      !_guideDismissed &&
+      !widget.controller.hasContent;
 
   void _syncOrientation(BoxConstraints area) {
     if (!widget.adaptiveOrientation ||
@@ -365,6 +383,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                   onPointerDown: (event) {
                     if (_activePointerId != null) return;
                     _activePointerId = event.pointer;
+                    _guideDismissed = true;
                     controller.startStroke(event.localPosition, size);
                   },
                   onPointerMove: (event) {
@@ -394,15 +413,31 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                             revision: controller.revision,
                           ),
                         ),
-                        if (!controller.hasContent)
-                          const IgnorePointer(
+                        if (_guideVisible)
+                          IgnorePointer(
                             child: Center(
-                              child: Text(
-                                'Draw with your finger',
-                                style: PixelText.caption,
+                              child: SizedBox(
+                                // Canvas px -> screen px, same as the bitmap.
+                                width: kDrawHereGuideWidth *
+                                    size.width /
+                                    controller.width,
+                                height: kDrawHereGuideHeight *
+                                    size.height /
+                                    controller.height,
+                                child: Opacity(
+                                  key: const Key('draw_here_guide'),
+                                  opacity: 0.25,
+                                  child: Image.asset(
+                                    kDrawHereGuideAsset,
+                                    fit: BoxFit.fill,
+                                    filterQuality: FilterQuality.none,
+                                    isAntiAlias: false,
+                                    excludeFromSemantics: true,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                          )
                       ],
                     ),
                   ),

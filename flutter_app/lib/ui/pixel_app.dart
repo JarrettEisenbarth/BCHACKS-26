@@ -258,6 +258,7 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                       adaptiveOrientation: true,
                       showToolbar: false,
                       fullBleed: true,
+                      showDrawHereGuide: true,
                     ),
                   ),
                   PixelSlidePanel(
