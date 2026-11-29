@@ -174,14 +174,23 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
       ),
     );
 
-    List<Widget> triggers() {
-      final canSend = ctrl.canvas.hasContent && !ctrl.isSending;
+    // Things that change the drawing, kept apart from chat/send.
+    List<Widget> canvasTools() {
       return [
-        if (landscape) recipientBtn,
         PixelPaletteButton(
           controller: ctrl.canvas,
           onPressed: () => _togglePanel('palette'),
         ),
+        if (ctrl.canvas.hasSelectedText)
+          PixelButton(
+            key: const Key('pixel_text_done'),
+            color: PixelPalette.ink,
+            onPressed: ctrl.canvas.commitText,
+            child: Text(
+              'DONE',
+              style: PixelText.label.copyWith(color: PixelPalette.paper),
+            ),
+          ),
         PixelButton(
           key: const Key('pixel_undo'),
           onPressed: ctrl.canvas.canUndo ? ctrl.canvas.undo : null,
@@ -194,6 +203,13 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
               : null,
           child: const Text('CLEAR'),
         ),
+      ];
+    }
+
+    List<Widget> appActions() {
+      final canSend = ctrl.canvas.hasContent && !ctrl.isSending;
+      return [
+        if (landscape) recipientBtn,
         PixelButton(
           key: const Key('pixel_open_chat'),
           color: unread > 0 ? PixelPalette.accent : PixelPalette.panel,
@@ -291,7 +307,13 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                       shadow: 0,
                       padding: const EdgeInsets.all(8),
                       child: SingleChildScrollView(
-                        child: PixelPaletteContent(controller: ctrl.canvas),
+                        child: PixelPaletteContent(
+                          controller: ctrl.canvas,
+                          onTextTool: () {
+                            _togglePanel(null);
+                            ctrl.canvas.beginText();
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -391,16 +413,30 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              for (final t in triggers()) ...[t, gap],
+                              for (final t in canvasTools()) ...[t, gap],
+                              SizedBox(height: px(6)),
+                              for (final t in appActions()) ...[t, gap],
                             ],
                           ),
                         ),
                       )
                     : Wrap(
-                        spacing: px(2),
-                        runSpacing: px(2),
+                        spacing: px(8),
+                        runSpacing: px(3),
                         alignment: WrapAlignment.center,
-                        children: triggers(),
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Wrap(
+                            spacing: px(2),
+                            runSpacing: px(2),
+                            children: canvasTools(),
+                          ),
+                          Wrap(
+                            spacing: px(2),
+                            runSpacing: px(2),
+                            children: appActions(),
+                          ),
+                        ],
                       ),
               ),
             ),
