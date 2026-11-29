@@ -617,5 +617,74 @@ void main() {
         await tester.pumpAndSettle();
       },
     );
+
+    testWidgets(
+      'open thread renders chat chain: outgoing right, incoming left, newest at bottom',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        final now = DateTime.now();
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'out-1',
+            senderId: alice.id,
+            recipientId: bob.id,
+            encrypted: false,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now,
+          ),
+        );
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'in-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            encrypted: false,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sampleSketch(0.1, 0.2, 0.8, 0.8).toJson(),
+            timestamp: now.subtract(const Duration(hours: 1)),
+          ),
+        );
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('nav_inbox')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(Key('inbox_thread_${bob.id}')));
+        await tester.pumpAndSettle();
+
+        final outWin = find.byKey(const Key('inbox_window_out-1'));
+        final inWin = find.byKey(const Key('inbox_window_in-1'));
+        expect(outWin, findsOneWidget);
+        expect(inWin, findsOneWidget);
+
+        // Outgoing bubble sits on the right, incoming on the left.
+        expect(
+          tester.getCenter(outWin).dx,
+          greaterThan(tester.getCenter(inWin).dx),
+        );
+        // Newer outgoing renders below the older incoming.
+        expect(
+          tester.getTopLeft(outWin).dy,
+          greaterThan(tester.getTopLeft(inWin).dy),
+        );
+        // Bubbles are narrower than the screen.
+        const screenW = 420.0;
+        expect(tester.getSize(outWin).width, lessThan(screenW * 0.8));
+        expect(tester.getSize(inWin).width, lessThan(screenW * 0.8));
+
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pumpAndSettle();
+      },
+    );
   });
 }
