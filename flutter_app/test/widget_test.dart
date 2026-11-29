@@ -546,8 +546,7 @@ void main() {
         expect(session.rawWireMessages, isEmpty);
         expect(find.byKey(const Key('active_unicast_banner')), findsOneWidget);
         expect(
-          find.textContaining(
-              'Main unicast set — broadcasting to all new peers'),
+          find.textContaining('Broadcast set — broadcasting to all new peers'),
           findsOneWidget,
         );
         expect(session.messages.length, 1);

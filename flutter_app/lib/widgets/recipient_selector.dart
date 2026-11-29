@@ -144,6 +144,7 @@ class RecipientSelector extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(contact.displayName, style: PixelText.label),
+          ],
         ),
       ),
     );

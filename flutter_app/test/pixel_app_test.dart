@@ -52,10 +52,10 @@ void main() {
 
         expect(session.activeUnicast, isNotNull);
         expect(
-          find.text('Main unicast set — broadcasting to all new peers'),
+          find.text('Broadcast set — broadcasting to all new peers'),
           findsOneWidget,
         );
-        expect(find.text('INTRO · 0'), findsOneWidget);
+        expect(find.text('BROADCAST · 0'), findsOneWidget);
 
         await session.setNearbyP2pPeers([
           DiscoveredMeshPeer(
@@ -70,7 +70,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(session.rawWireMessages.length, 1);
-        expect(find.text('INTRO · 1'), findsOneWidget);
+        expect(find.text('BROADCAST · 1'), findsOneWidget);
         expect(find.text('SYNC:1'), findsOneWidget);
 
         await tester.tap(find.byKey(const Key('pixel_recipient_button')));

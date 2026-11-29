@@ -114,7 +114,6 @@ class NearbyPeersCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final session = MessengerScope.of(context).session;
     final peers = session.nearbyPeers;
-    final maxHops = session.meshConfig.maxHops;
     final px = PixelScale.of(context);
 
     return PixelBox(

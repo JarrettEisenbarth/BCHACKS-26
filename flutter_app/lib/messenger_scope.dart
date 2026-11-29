@@ -139,8 +139,8 @@ class MessengerController extends ChangeNotifier {
         );
       } else {
         final action = result.replacedPreviousUnicast
-            ? 'Main unicast updated'
-            : 'Main unicast set';
+            ? 'Broadcast updated'
+            : 'Broadcast set';
         final n = result.recipientCount;
         emitNotice(
           n == 0
@@ -161,12 +161,12 @@ class MessengerController extends ChangeNotifier {
     final payload = session.activeUnicast?.drawingPayload;
     if (payload == null) return;
     canvas.loadPayload(payload);
-    emitNotice('Loaded active unicast onto canvas');
+    emitNotice('Loaded active broadcast onto canvas');
   }
 
   Future<void> clearActiveUnicast() async {
     await session.clearActiveUnicast();
-    emitNotice('Cleared active unicast');
+    emitNotice('Cleared active broadcast');
   }
 
   Future<void> dismissMessage(Message message) async {
@@ -180,7 +180,7 @@ class MessengerController extends ChangeNotifier {
     }
     notifyListeners();
     await session.deleteMessage(message);
-    emitNotice(isOwnUnicast ? 'Cleared active unicast' : 'Sketch deleted');
+    emitNotice(isOwnUnicast ? 'Cleared active broadcast' : 'Sketch deleted');
   }
 
   Future<void> saveDisplayName() async {

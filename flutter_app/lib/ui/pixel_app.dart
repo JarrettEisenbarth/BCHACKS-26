@@ -155,7 +155,7 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
       child: Text(
         recipient != null
             ? 'TO: ${recipient.displayName}'
-            : '${hasUnicast ? 'INTRO' : 'MESH'} · $peers',
+            : '${hasUnicast ? 'BROADCAST' : 'MESH'} · $peers',
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
@@ -516,7 +516,7 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
             _togglePanel(null);
           },
           child: Text(
-            'MAIN UNICAST (${session.nearbyPeers.length} NEARBY)',
+            'BROADCAST (${session.nearbyPeers.length} NEARBY)',
             style: PixelText.label.copyWith(
               color: selected == null ? PixelPalette.paper : PixelPalette.ink,
             ),
@@ -533,7 +533,8 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                     ctrl.loadActiveUnicastOntoCanvas();
                     _togglePanel(null);
                   },
-                  child: const Text('EDIT INTRO', textAlign: TextAlign.center),
+                  child:
+                      const Text('EDIT BROADCAST', textAlign: TextAlign.center),
                 ),
               ),
               SizedBox(width: px(2)),
@@ -543,7 +544,7 @@ class _PixelAppScreenState extends State<PixelAppScreen> {
                   color: PixelPalette.danger,
                   onPressed: ctrl.clearActiveUnicast,
                   child: Text(
-                    'STOP INTRO',
+                    'STOP BROADCAST',
                     textAlign: TextAlign.center,
                     style: PixelText.label.copyWith(color: PixelPalette.paper),
                   ),
