@@ -84,7 +84,7 @@ class _PixelDemoScreenState extends State<PixelDemoScreen> {
     );
 
     List<Widget> triggers() => <Widget>[
-          _PaletteButton(
+          PixelPaletteButton(
             controller: _canvas,
             onPressed: () => setState(() => _paletteOpen = true),
           ),
@@ -211,7 +211,7 @@ class _PixelDemoScreenState extends State<PixelDemoScreen> {
             shadow: 0,
             padding: const EdgeInsets.all(8),
             child: SingleChildScrollView(
-              child: _PaletteContent(
+              child: PixelPaletteContent(
                 controller: _canvas,
                 onTextTool: () {
                   setState(() => _paletteOpen = false);
@@ -371,13 +371,17 @@ class _MenuContent extends StatelessWidget {
   }
 }
 
-/// Slide-out palette: every ink, brush sizes, eraser, and the (upcoming)
-/// text tool. Selected options render "pressed" into their shadow.
-class _PaletteContent extends StatelessWidget {
+/// Slide-out palette: every ink, brush sizes, eraser, and optional text tool.
+/// Selected options render "pressed" into their shadow.
+class PixelPaletteContent extends StatelessWidget {
   final DrawingCanvasController controller;
-  final VoidCallback onTextTool;
+  final VoidCallback? onTextTool;
 
-  const _PaletteContent({required this.controller, required this.onTextTool});
+  const PixelPaletteContent({
+    super.key,
+    required this.controller,
+    this.onTextTool,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -482,35 +486,37 @@ class _PaletteContent extends StatelessWidget {
                     ),
                   ),
                 ),
-                const Spacer(),
-                // Big roman T: text tool placeholder.
-                Semantics(
-                  button: true,
-                  label: 'Text tool',
-                  child: GestureDetector(
-                    key: const Key('demo_text_tool'),
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onTextTool,
-                    child: PixelBox(
-                      padding: EdgeInsets.zero,
-                      child: SizedBox.square(
-                        dimension: px(30),
-                        child: const Center(
-                          child: Text(
-                            'T',
-                            style: TextStyle(
-                              fontFamily: 'serif',
-                              fontSize: 30,
-                              fontWeight: FontWeight.w700,
-                              color: PixelPalette.ink,
-                              height: 1,
+                if (onTextTool != null) ...[
+                  const Spacer(),
+                  // Big roman T: text tool placeholder.
+                  Semantics(
+                    button: true,
+                    label: 'Text tool',
+                    child: GestureDetector(
+                      key: const Key('demo_text_tool'),
+                      behavior: HitTestBehavior.opaque,
+                      onTap: onTextTool,
+                      child: PixelBox(
+                        padding: EdgeInsets.zero,
+                        child: SizedBox.square(
+                          dimension: px(30),
+                          child: const Center(
+                            child: Text(
+                              'T',
+                              style: TextStyle(
+                                fontFamily: 'serif',
+                                fontSize: 30,
+                                fontWeight: FontWeight.w700,
+                                color: PixelPalette.ink,
+                                height: 1,
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
             SizedBox(height: px(4)),
@@ -522,11 +528,15 @@ class _PaletteContent extends StatelessWidget {
 }
 
 /// Bar button that opens the palette and previews the active ink.
-class _PaletteButton extends StatelessWidget {
+class PixelPaletteButton extends StatelessWidget {
   final DrawingCanvasController controller;
   final VoidCallback onPressed;
 
-  const _PaletteButton({required this.controller, required this.onPressed});
+  const PixelPaletteButton({
+    super.key,
+    required this.controller,
+    required this.onPressed,
+  });
 
   @override
   Widget build(BuildContext context) {

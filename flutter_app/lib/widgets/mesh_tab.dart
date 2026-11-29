@@ -246,13 +246,15 @@ class _ThisDeviceCard extends StatelessWidget {
                       : const Color(0xFFD97706),
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  user.publicKey != null
-                      ? 'X25519 key pair advertised in Presence'
-                      : 'Missing public key',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF475569),
+                Expanded(
+                  child: Text(
+                    user.publicKey != null
+                        ? 'X25519 key pair advertised in Presence'
+                        : 'Missing public key',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF475569),
+                    ),
                   ),
                 ),
               ],
