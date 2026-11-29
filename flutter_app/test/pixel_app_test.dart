@@ -368,7 +368,7 @@ void main() {
     );
 
     testWidgets(
-      'draw palette swatches, pen popover, and disabled zoom buttons work',
+      'draw palette swatches, pen popover, and zoom buttons work',
       (WidgetTester tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(420, 900);
@@ -384,11 +384,19 @@ void main() {
         await tester.tap(find.byKey(const Key('home_draw')));
         await tester.pumpAndSettle();
 
-        // Disabled tools have null onPressed.
-        for (final k in const ['tool_zoom_in', 'tool_zoom_out']) {
-          final btn = tester.widget<RetroButton>(find.byKey(Key(k)));
-          expect(btn.onPressed, isNull, reason: '$k should be disabled');
-        }
+        // Zoom out starts disabled at 1x; zoom in is available.
+        expect(
+          tester
+              .widget<RetroButton>(find.byKey(const Key('tool_zoom_in')))
+              .onPressed,
+          isNotNull,
+        );
+        expect(
+          tester
+              .widget<RetroButton>(find.byKey(const Key('tool_zoom_out')))
+              .onPressed,
+          isNull,
+        );
 
         final canvasCtrl =
             tester.widget<DrawingCanvas>(find.byType(DrawingCanvas)).controller;

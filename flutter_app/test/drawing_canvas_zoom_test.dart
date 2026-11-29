@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_quickstart/message.dart';
 import 'package:flutter_quickstart/messenger_scope.dart';
 import 'package:flutter_quickstart/ui/pictochat/message_viewer.dart';
+import 'package:flutter_quickstart/ui/pixel_app.dart';
+import 'package:flutter_quickstart/ui/retro_bevel.dart';
 import 'package:flutter_quickstart/user.dart';
 import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
 
@@ -57,6 +59,29 @@ Future<({TestGesture a, TestGesture b})> pinchCanvas(
 }
 
 void main() {
+  test('controller zoom buttons clamp, snap, and report availability', () {
+    final controller = DrawingCanvasController();
+    addTearDown(controller.dispose);
+
+    expect(controller.zoom, DrawingCanvasController.minZoom);
+    expect(controller.canZoomOut, isFalse);
+    controller.zoomIn();
+    expect(controller.zoom, 1.5);
+    expect(controller.canZoomOut, isTrue);
+
+    for (var i = 0; i < 10; i++) {
+      controller.zoomIn();
+    }
+    expect(controller.zoom, DrawingCanvasController.maxZoom);
+    expect(controller.canZoomIn, isFalse);
+
+    while (controller.canZoomOut) {
+      controller.zoomOut();
+    }
+    expect(controller.zoom, DrawingCanvasController.minZoom);
+    expect(controller.canZoomOut, isFalse);
+  });
+
   testWidgets('two-finger pinch cancels the stroke and zooms the sheet',
       (tester) async {
     final controller = DrawingCanvasController();
@@ -110,6 +135,69 @@ void main() {
     await tester.pump();
 
     expect(controller.hasContent, isTrue);
+  });
+
+  testWidgets('button zoom keeps the viewport center fixed', (tester) async {
+    final controller = DrawingCanvasController();
+    addTearDown(controller.dispose);
+    await pumpZoomCanvas(tester, controller);
+    await tester.pump();
+
+    controller.zoomIn();
+    await tester.pump();
+
+    final transform = tester.widget<Transform>(
+      find.byKey(const Key('sketch_zoom_transform')),
+    );
+    expect(transform.transform.getMaxScaleOnAxis(), closeTo(1.5, 0.001));
+
+    final center = tester.getCenter(
+      find.byKey(const Key('sketch_zoom_transform')),
+    );
+    final draw = await tester.startGesture(center, pointer: 1);
+    await draw.moveBy(const Offset(1, 1));
+    await tester.pump();
+    await draw.up();
+    await tester.pump();
+
+    final centerX = controller.width ~/ 2;
+    final centerY = controller.height ~/ 2;
+    var stampedCenter = false;
+    for (var y = centerY - 2; y <= centerY + 2; y++) {
+      for (var x = centerX - 2; x <= centerX + 2; x++) {
+        stampedCenter |= controller.pixels[y * controller.width + x] != 0;
+      }
+    }
+    expect(stampedCenter, isTrue);
+  });
+
+  testWidgets('draw screen zoom buttons control canvas zoom', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 900);
+    addTearDown(tester.view.reset);
+
+    final alice = await LocalUser.generate(name: 'Alice');
+    final session = FakeMessengerSession(alice);
+    addTearDown(session.disposeSession);
+    await tester.pumpWidget(PixelApp(injectedSession: session));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home_draw')));
+    await tester.pumpAndSettle();
+
+    final zoomOut = find.byKey(const Key('tool_zoom_out'));
+    expect(tester.widget<RetroButton>(zoomOut).onPressed, isNull);
+
+    await tester.tap(find.byKey(const Key('tool_zoom_in')));
+    await tester.pumpAndSettle();
+
+    final controller =
+        tester.widget<DrawingCanvas>(find.byType(DrawingCanvas)).controller;
+    expect(controller.zoom, closeTo(1.5, 0.001));
+    expect(tester.widget<RetroButton>(zoomOut).onPressed, isNotNull);
+    final transform = tester.widget<Transform>(
+      find.byKey(const Key('sketch_zoom_transform')),
+    );
+    expect(transform.transform.getMaxScaleOnAxis(), closeTo(1.5, 0.001));
   });
 
   testWidgets('message viewer wraps drawings in a zoomable viewer',

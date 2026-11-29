@@ -115,6 +115,9 @@ typedef CanvasTextBounds = ({Offset center, Size size, double rotation});
 /// switch to landscape via [setLandscape], which rotates existing content 90°
 /// so it stays put relative to the physical screen.
 class DrawingCanvasController extends ChangeNotifier {
+  static const double minZoom = 1;
+  static const double maxZoom = 6;
+
   int _width = kBitmapWidth;
   int _height = kBitmapHeight;
   Uint8List _base = Uint8List(kBitmapWidth * kBitmapHeight);
@@ -134,6 +137,7 @@ class DrawingCanvasController extends ChangeNotifier {
   int _revision = 0;
   int _contentRevision = -1;
   bool _hasContent = false;
+  double _zoom = 1;
 
   int get width => _width;
   int get height => _height;
@@ -144,6 +148,9 @@ class DrawingCanvasController extends ChangeNotifier {
   int get textCount => _ops.whereType<_TextItem>().length;
   bool get canUndo => _ops.isNotEmpty || _active != null;
   bool get canRedo => _redo.isNotEmpty;
+  double get zoom => _zoom;
+  bool get canZoomIn => _zoom < maxZoom;
+  bool get canZoomOut => _zoom > minZoom;
   bool get hasSelectedText => _selected != null;
   String? get selectedText => _selected?.text;
   double get selectedTextScale => _selected?.scale ?? 1;
@@ -191,6 +198,17 @@ class DrawingCanvasController extends ChangeNotifier {
   int get selectedInkIndex => _selectedIndex;
   double get selectedDiameter => _selectedDiameter;
   Color get selectedColor => Color(kBitmapPalette[_selectedIndex]);
+
+  void setZoom(double zoom) {
+    var next = zoom.clamp(minZoom, maxZoom);
+    if (next < 1.05) next = minZoom;
+    if (next == _zoom) return;
+    _zoom = next;
+    notifyListeners();
+  }
+
+  void zoomIn() => setZoom(_zoom * 1.5);
+  void zoomOut() => setZoom(_zoom / 1.5);
 
   /// Whether any non-paper pixel exists.
   bool get hasContent {
@@ -661,8 +679,9 @@ class DrawingCanvas extends StatefulWidget {
 class _DrawingCanvasState extends State<DrawingCanvas> {
   int? _activePointerId;
   bool _guideDismissed = false;
-  double _zoom = 1;
   Offset _pan = Offset.zero;
+  double _appliedZoom = 1;
+  Size _viewport = Size.zero;
   final Map<int, Offset> _pointers = {};
   bool _pinching = false;
   double _pinchStartZoom = 1;
@@ -710,7 +729,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
       old.controller.removeListener(_onControllerChanged);
       widget.controller.addListener(_onControllerChanged);
       _seenEditRequest = widget.controller.textEditRequest;
-      _zoom = 1;
+      _appliedZoom = widget.controller.zoom;
       _pan = Offset.zero;
     }
   }
@@ -727,6 +746,14 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
 
   void _onControllerChanged() {
     final c = widget.controller;
+    if (c.zoom != _appliedZoom) {
+      final center = _viewport.center(Offset.zero);
+      final pan = center - (center - _pan) * (c.zoom / _appliedZoom);
+      _pan = c.zoom == DrawingCanvasController.minZoom
+          ? Offset.zero
+          : _clampPan(pan, c.zoom);
+      _appliedZoom = c.zoom;
+    }
     if (c.textEditRequest != _seenEditRequest) {
       _seenEditRequest = c.textEditRequest;
       final text = c.selectedText ?? '';
@@ -793,7 +820,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   // Tap the text to type, tap elsewhere to put the keyboard away.
   Widget _buildTextGestures(Size size, Widget child) {
     final controller = widget.controller;
-    final toBitmap = controller.width / size.width / _zoom;
+    final toBitmap = controller.width / size.width / controller.zoom;
     return GestureDetector(
       key: const Key('sketch_text_gestures'),
       behavior: HitTestBehavior.opaque,
@@ -830,10 +857,19 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
       !_guideDismissed &&
       !widget.controller.hasContent;
 
+  Offset _clampPan(Offset pan, double zoom) {
+    final minX = _viewport.width * (1 - zoom);
+    final minY = _viewport.height * (1 - zoom);
+    return Offset(
+      pan.dx.clamp(minX, 0.0),
+      pan.dy.clamp(minY, 0.0),
+    );
+  }
+
   void _rebaselinePinch() {
     final points = _pointers.values.take(2).toList();
     if (points.length < 2) return;
-    _pinchStartZoom = _zoom;
+    _pinchStartZoom = widget.controller.zoom;
     _pinchStartPan = _pan;
     _pinchStartFocal = (points[0] + points[1]) / 2;
     _pinchStartDistance = (points[1] - points[0]).distance;
@@ -841,9 +877,10 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   }
 
   void _snapPinchOut() {
-    if (_zoom >= 1.05) return;
-    _zoom = 1;
+    if (widget.controller.zoom >= 1.05) return;
+    _appliedZoom = DrawingCanvasController.minZoom;
     _pan = Offset.zero;
+    widget.controller.setZoom(DrawingCanvasController.minZoom);
   }
 
   void _onPinchDown(PointerDownEvent event) {
@@ -861,28 +898,29 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
     }
   }
 
-  void _onPinchMove(PointerMoveEvent event, Size viewport) {
+  void _onPinchMove(PointerMoveEvent event) {
     if (!_pointers.containsKey(event.pointer)) return;
     _pointers[event.pointer] = event.localPosition;
     if (!_pinching || _pointers.length < 2) return;
     final points = _pointers.values.take(2).toList();
     final focal = (points[0] + points[1]) / 2;
     final distance = (points[1] - points[0]).distance;
-    final nextZoom =
-        (_pinchStartZoom * distance / _pinchStartDistance).clamp(1.0, 6.0);
+    final nextZoom = (_pinchStartZoom * distance / _pinchStartDistance).clamp(
+        DrawingCanvasController.minZoom, DrawingCanvasController.maxZoom);
     final scaleRatio = nextZoom / _pinchStartZoom;
     final nextPan = focal - (_pinchStartFocal - _pinchStartPan) * scaleRatio;
-    final minX = viewport.width * (1 - nextZoom);
-    final minY = viewport.height * (1 - nextZoom);
-    final pan = Offset(
-      nextPan.dx.clamp(minX, 0.0),
-      nextPan.dy.clamp(minY, 0.0),
-    );
-    if (nextZoom == _zoom && pan == _pan) return;
+    final pan = _clampPan(nextPan, nextZoom);
+    if (nextZoom == widget.controller.zoom && pan == _pan) return;
     setState(() {
-      _zoom = nextZoom;
+      _appliedZoom = nextZoom;
       _pan = pan;
     });
+    widget.controller.setZoom(nextZoom);
+    if (widget.controller.zoom == DrawingCanvasController.minZoom &&
+        nextZoom != widget.controller.zoom) {
+      _appliedZoom = DrawingCanvasController.minZoom;
+      _pan = Offset.zero;
+    }
   }
 
   void _onPinchEnd(PointerEvent event) {
@@ -892,10 +930,8 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
       _rebaselinePinch();
       return;
     }
-    final hadZoom = _zoom != 1 || _pan != Offset.zero;
     _snapPinchOut();
     if (_pointers.isEmpty) _pinching = false;
-    if (hadZoom != (_zoom != 1 || _pan != Offset.zero)) setState(() {});
   }
 
   void _syncOrientation(BoxConstraints area) {
@@ -914,8 +950,9 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
         _activePointerId = null;
         widget.controller.endStroke();
       }
-      _zoom = 1;
+      _appliedZoom = DrawingCanvasController.minZoom;
       _pan = Offset.zero;
+      widget.controller.setZoom(DrawingCanvasController.minZoom);
       widget.controller.setLandscape(landscape);
     });
   }
@@ -1039,7 +1076,7 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
               child: LayoutBuilder(
                 builder: (context, area) {
                   _syncOrientation(area);
-                  final viewport = Size(area.maxWidth, area.maxHeight);
+                  _viewport = Size(area.maxWidth, area.maxHeight);
                   return Stack(
                     children: [
                       Positioned.fill(
@@ -1047,15 +1084,15 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                           child: Listener(
                             behavior: HitTestBehavior.translucent,
                             onPointerDown: _onPinchDown,
-                            onPointerMove: (event) =>
-                                _onPinchMove(event, viewport),
+                            onPointerMove: _onPinchMove,
                             onPointerUp: _onPinchEnd,
                             onPointerCancel: _onPinchEnd,
                             child: Transform(
                               key: const Key('sketch_zoom_transform'),
                               transform: Matrix4.identity()
                                 ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
-                                ..scaleByDouble(_zoom, _zoom, _zoom, 1),
+                                ..scaleByDouble(controller.zoom,
+                                    controller.zoom, controller.zoom, 1),
                               child: Center(child: sheet),
                             ),
                           ),

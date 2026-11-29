@@ -128,6 +128,14 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
             _closePenPopover();
             canvas.setEyedropper(!canvas.isEyedropper);
           },
+          onTapZoomIn: () {
+            _closePenPopover();
+            canvas.zoomIn();
+          },
+          onTapZoomOut: () {
+            _closePenPopover();
+            canvas.zoomOut();
+          },
           onTapUndo: () {
             _closePenPopover();
             canvas.undo();
@@ -265,6 +273,8 @@ class _ToolStrip extends StatelessWidget {
   final VoidCallback onLongPressEraser;
   final VoidCallback onTapText;
   final VoidCallback onTapEyedropper;
+  final VoidCallback onTapZoomIn;
+  final VoidCallback onTapZoomOut;
   final VoidCallback onTapUndo;
   final VoidCallback onTapRedo;
 
@@ -276,6 +286,8 @@ class _ToolStrip extends StatelessWidget {
     required this.onLongPressEraser,
     required this.onTapText,
     required this.onTapEyedropper,
+    required this.onTapZoomIn,
+    required this.onTapZoomOut,
     required this.onTapUndo,
     required this.onTapRedo,
   });
@@ -330,7 +342,7 @@ class _ToolStrip extends StatelessWidget {
       _tool(
         key: const Key('tool_zoom_in'),
         label: 'Zoom in',
-        onPressed: null,
+        onPressed: controller.canZoomIn ? onTapZoomIn : null,
         child: const FigmaSvg(
           'assets/figma/tool_zoom_in.svg',
           width: 25.39,
@@ -340,7 +352,7 @@ class _ToolStrip extends StatelessWidget {
       _tool(
         key: const Key('tool_zoom_out'),
         label: 'Zoom out',
-        onPressed: null,
+        onPressed: controller.canZoomOut ? onTapZoomOut : null,
         child: const FigmaSvg(
           'assets/figma/tool_zoom_out.svg',
           width: 26.10,
