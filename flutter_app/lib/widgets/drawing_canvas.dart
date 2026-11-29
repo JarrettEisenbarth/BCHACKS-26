@@ -55,6 +55,10 @@ const List<({String label, double diameter, double previewRadius})>
   (label: 'Bold', diameter: 12.0, previewRadius: 8.5),
 ];
 
+/// Range of the brush size slider, in bitmap pixels.
+const double kMinBrushDiameter = 1.0;
+const double kMaxBrushDiameter = 24.0;
+
 // Bitmap pixels per font pixel.
 const double kMinTextScale = 1;
 const double kMaxTextScale = 16;

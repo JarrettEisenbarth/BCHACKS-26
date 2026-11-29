@@ -406,10 +406,15 @@ void main() {
 
         await tester.tap(find.byKey(const Key('tool_pen')));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('pen_size_Bold')));
+        final slider = find.byKey(const Key('pen_size_slider'));
+        await tester.tapAt(tester.getRect(slider).centerRight - const Offset(1, 0));
         await tester.pumpAndSettle();
-        expect(canvasCtrl.selectedDiameter, kBrushSizes[2].diameter);
-        expect(find.byKey(const Key('pixel_pen_popover')), findsNothing);
+        expect(canvasCtrl.selectedDiameter, kMaxBrushDiameter);
+        await tester.drag(slider, const Offset(-1000, 0));
+        await tester.pumpAndSettle();
+        expect(canvasCtrl.selectedDiameter, kMinBrushDiameter);
+        // Sliding keeps the popover open so you can keep adjusting.
+        expect(find.byKey(const Key('pixel_pen_popover')), findsOneWidget);
       },
     );
 
