@@ -151,7 +151,7 @@ void main() {
 
   group('DittoMessengerSession.buildDisplayMessages', () {
     test(
-        'shows at most one outgoing main unicast (even with 0 peers) and keeps latest intro per sender',
+        'keeps newest outgoing wire copy per recipient, appends representative, and keeps latest intro per sender',
         () {
       final alice = User(
         id: 'alice',
@@ -178,7 +178,7 @@ void main() {
           drawing: const {'ciphertext': 'abc'},
           timestamp: t2,
         ),
-        // Stale & current raw outgoing unencrypted wire copies -> collapsed into single active intro.
+        // Raw outgoing unencrypted wire copies -> kept, newest one per recipient.
         Message(
           id: 'wire-copy-new',
           senderId: 'alice',
@@ -224,8 +224,55 @@ void main() {
 
       expect(
         display.map((m) => m.id).toList(),
-        equals(['alice-intro-2', 'enc-out-1', 'bob-intro-new']),
+        equals([
+          // Representative and wire-copy-new share t3; Dart's sort is not
+          // stable, so the deterministic outcome puts the wire copy first.
+          'wire-copy-new',
+          'alice-intro-2',
+          'enc-out-1',
+          'bob-intro-new',
+          'wire-copy-old',
+        ]),
       );
+    });
+
+    test('keeps only the newest outgoing copy per recipient', () {
+      final alice = User(
+        id: 'alice',
+        name: 'Alice',
+        publicKey: 'alice-pub',
+      );
+      final t1 = DateTime.utc(2026, 11, 28, 20, 0);
+      final t2 = DateTime.utc(2026, 11, 28, 20, 5);
+
+      final observed = <Message>[
+        Message(
+          id: 'copy-new',
+          senderId: 'alice',
+          recipientId: 'bob',
+          encrypted: false,
+          batchId: 'batch-1',
+          drawing: sampleDrawingB.toJson(),
+          timestamp: t2,
+        ),
+        Message(
+          id: 'copy-old',
+          senderId: 'alice',
+          recipientId: 'bob',
+          encrypted: false,
+          batchId: 'batch-1',
+          drawing: sampleDrawingA.toJson(),
+          timestamp: t1,
+        ),
+      ];
+
+      final display = DittoMessengerSession.buildDisplayMessages(
+        observed,
+        localUser: alice,
+        activeUnicast: null,
+      );
+
+      expect(display.map((m) => m.id).toList(), equals(['copy-new']));
     });
   });
 }

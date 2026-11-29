@@ -386,8 +386,10 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   /// Builds the Inbox message list enforcing the single-main-unicast contract:
-  /// - Outgoing unencrypted unicasts are represented solely by [activeUnicast]
-  ///   (even when 0 peers have come in range yet).
+  /// - Outgoing unencrypted unicasts keep the newest wire copy per recipient
+  ///   so each peer's thread shows what was sent to them, and [activeUnicast]
+  ///   is appended as the representative Sent card (even when 0 peers have
+  ///   come in range yet).
   /// - Incoming unencrypted unicasts keep only the newest introduction per
   ///   remote sender, while all encrypted direct messages are preserved.
   static List<Message> buildDisplayMessages(
@@ -397,12 +399,17 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }) {
     final localUserId = localUser.id;
     final seenIncomingUnicastSenders = <String>{};
+    final seenOutgoingUnicastRecipients = <String>{};
     final result = <Message>[];
 
     for (final message in sortedMessages) {
       if (message.deleted) continue;
       if (message.senderId == localUserId) {
-        if (!message.encrypted) continue;
+        if (!message.encrypted) {
+          final recipient = message.recipientId?.trim();
+          if (recipient == null || recipient.isEmpty) continue;
+          if (!seenOutgoingUnicastRecipients.add(recipient)) continue;
+        }
         result.add(message);
         continue;
       }
@@ -655,7 +662,14 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
     _decryptedPayloadCache.remove(id);
 
     if (message.senderId == _localUser.id && !message.encrypted) {
-      await clearActiveUnicast();
+      final recipient = message.recipientId?.trim();
+      if (recipient == null || recipient.isEmpty) {
+        await clearActiveUnicast();
+        return;
+      }
+      _messages = List.unmodifiable(_messages.where((m) => m.id != id));
+      _safeNotify();
+      await _repository.deleteMessage(id);
       return;
     }
 

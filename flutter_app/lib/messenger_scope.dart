@@ -176,9 +176,12 @@ class MessengerController extends ChangeNotifier {
     final id = message.id;
     if (id == null) return;
     final myId = session.localUser.id;
-    final isOwnUnicast = message.senderId == myId && !message.encrypted;
+    final recipient = message.recipientId?.trim();
+    final isOwnUnicast = message.senderId == myId &&
+        !message.encrypted &&
+        (recipient == null || recipient.isEmpty);
     dismissedIds.add(id);
-    if (message.senderId == myId && message.batchId != null) {
+    if (isOwnUnicast && message.batchId != null) {
       dismissedBatchIds.add(message.batchId!);
     }
     notifyListeners();
