@@ -292,6 +292,31 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
+  Future<void> toggleReaction(Message message, String reactionId) async {
+    final id = message.id;
+    if (id == null) return;
+    final asSender = message.senderId == _localUser.id;
+    final asRecipient = message.recipientId == _localUser.id;
+    if (!asSender && !asRecipient) return;
+
+    final idx = _rawMessages.indexWhere((m) => m.id == id);
+    if (idx == -1) return;
+    final current = asSender
+        ? _rawMessages[idx].senderReactions
+        : _rawMessages[idx].recipientReactions;
+    final next = List<String>.of(current);
+    if (next.contains(reactionId)) {
+      next.removeWhere((r) => r == reactionId);
+    } else {
+      next.add(reactionId);
+    }
+    _rawMessages[idx] = asSender
+        ? _rawMessages[idx].copyWith(senderReactions: next)
+        : _rawMessages[idx].copyWith(recipientReactions: next);
+    notifyListeners();
+  }
+
+  @override
   Future<void> deleteMessage(Message message) async {
     if (message.senderId == _localUser.id && !message.encrypted) {
       final recipient = message.recipientId?.trim();
