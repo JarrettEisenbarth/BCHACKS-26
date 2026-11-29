@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/widgets.dart';
 
 import '../../messenger_scope.dart';
+import '../../sound_effects.dart';
 import '../../widgets/drawing_canvas.dart';
 import '../pixel_icons.dart';
 import '../pixel_theme.dart';
@@ -27,13 +28,22 @@ class PictoDrawScreen extends StatefulWidget {
 class _PictoDrawScreenState extends State<PictoDrawScreen> {
   bool _penPopoverOpen = false;
 
-  void _togglePenPopover() {
-    setState(() => _penPopoverOpen = !_penPopoverOpen);
+  void _setPenPopover(bool open, {bool silent = false}) {
+    if (_penPopoverOpen == open) return;
+    if (!silent) SoundEffects.play(open ? Sfx.hiOpen : Sfx.hiClose);
+    setState(() => _penPopoverOpen = open);
   }
 
-  void _closePenPopover() {
+  void _togglePenPopover() => _setPenPopover(!_penPopoverOpen);
+
+  void _closePenPopover() => _setPenPopover(false);
+
+  /// Tool press: closes the popover if open (hiclose), else plain press sound.
+  void _toolPress() {
     if (_penPopoverOpen) {
-      setState(() => _penPopoverOpen = false);
+      _closePenPopover();
+    } else {
+      SoundEffects.play(Sfx.openHold);
     }
   }
 
@@ -57,7 +67,7 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
       key: const Key('pixel_recipient_button'),
       behavior: HitTestBehavior.opaque,
       onTap: () {
-        _closePenPopover();
+        _setPenPopover(false, silent: true);
         widget.onTapRecipient();
       },
       child: RetroBevel(
@@ -106,42 +116,42 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
               _togglePenPopover();
             } else {
               canvas.selectPen();
-              _closePenPopover();
+              _toolPress();
             }
           },
           onTapEraser: () {
-            _closePenPopover();
+            _toolPress();
             canvas.selectEraser();
           },
           onLongPressEraser: () {
-            _closePenPopover();
+            _toolPress();
             if (canvas.hasContent) {
               canvas.clearUndoable();
               ctrl.emitNotice('Canvas cleared');
             }
           },
           onTapText: () {
-            _closePenPopover();
+            _toolPress();
             canvas.hasSelectedText ? canvas.commitText() : canvas.beginText();
           },
           onTapEyedropper: () {
-            _closePenPopover();
+            _toolPress();
             canvas.setEyedropper(!canvas.isEyedropper);
           },
           onTapZoomIn: () {
-            _closePenPopover();
+            _toolPress();
             canvas.zoomIn();
           },
           onTapZoomOut: () {
-            _closePenPopover();
+            _toolPress();
             canvas.zoomOut();
           },
           onTapUndo: () {
-            _closePenPopover();
+            _toolPress();
             canvas.undo();
           },
           onTapRedo: () {
-            _closePenPopover();
+            _toolPress();
             canvas.redo();
           },
         );
@@ -186,7 +196,7 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
             darkWidth: 2.78,
             onPressed: canSend
                 ? () {
-                    _closePenPopover();
+                    _toolPress();
                     ctrl.sendSketch();
                   }
                 : null,

@@ -9,6 +9,7 @@ import 'package:flutter_quickstart/drawing_model.dart';
 import 'package:flutter_quickstart/mesh_config.dart';
 import 'package:flutter_quickstart/mesh_peer_resolver.dart';
 import 'package:flutter_quickstart/message.dart';
+import 'package:flutter_quickstart/sound_effects.dart';
 import 'package:flutter_quickstart/ui/pictochat/settings_screen.dart';
 import 'package:flutter_quickstart/ui/pixel_app.dart';
 import 'package:flutter_quickstart/ui/retro_bevel.dart';
@@ -82,11 +83,15 @@ void main() {
         expect(find.text('Broadcast (1)'), findsOneWidget);
         expect(find.text('SYNC:1'), findsOneWidget);
 
+        final played = <Sfx>[];
+        SoundEffects.onPlay = played.add;
+        addTearDown(() => SoundEffects.onPlay = null);
         await tester.tap(find.byKey(const Key('pixel_recipient_button')));
         await tester.pumpAndSettle();
 
         await tester.tap(find.byKey(const Key('pixel_edit_unicast')));
         await tester.pumpAndSettle();
+        expect(played, [Sfx.open, Sfx.close]);
         expect(
           tester
               .widget<DrawingCanvas>(find.byType(DrawingCanvas))
@@ -105,6 +110,46 @@ void main() {
 
         await tester.pump(const Duration(seconds: 3));
         await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'failed send plays error sound and keeps the sketch',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final session = FakeMessengerSession(alice)
+          ..sendError = StateError('radio off');
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('home_draw')));
+        await tester.pumpAndSettle();
+        await tester.drag(
+          find.byKey(const Key('sketch_canvas_surface')),
+          const Offset(90, 70),
+        );
+        await tester.pump();
+
+        final played = <Sfx>[];
+        SoundEffects.onPlay = played.add;
+        addTearDown(() => SoundEffects.onPlay = null);
+        await tester.tap(find.byKey(const Key('pixel_send')));
+        await tester.pumpAndSettle();
+
+        expect(played, [Sfx.openHold, Sfx.error]);
+        expect(
+          tester
+              .widget<DrawingCanvas>(find.byType(DrawingCanvas))
+              .controller
+              .hasContent,
+          isTrue,
+        );
+        await tester.pump(const Duration(seconds: 3));
       },
     );
 
@@ -189,6 +234,10 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        final played = <Sfx>[];
+        SoundEffects.onPlay = played.add;
+        addTearDown(() => SoundEffects.onPlay = null);
+
         // Enter Draw first so bottom menu unread badge is visible.
         await tester.tap(find.byKey(const Key('home_draw')));
         await tester.pumpAndSettle();
@@ -197,6 +246,7 @@ void main() {
         // Inbox lists one thread per person and leaves the sketch unread.
         await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
+        expect(played, [Sfx.openHoldLow, Sfx.openHoldLow]);
         expect(find.byKey(Key('inbox_thread_${bob.id}')), findsOneWidget);
         expect(find.text('@Bob'), findsOneWidget);
         expect(
@@ -400,6 +450,9 @@ void main() {
 
         final canvasCtrl =
             tester.widget<DrawingCanvas>(find.byType(DrawingCanvas)).controller;
+        final played = <Sfx>[];
+        SoundEffects.onPlay = played.add;
+        addTearDown(() => SoundEffects.onPlay = null);
 
         // Pen popover is the only color picker.
         await tester.tap(find.byKey(const Key('tool_pen')));
@@ -423,6 +476,21 @@ void main() {
         expect(canvasCtrl.selectedDiameter, kMinBrushDiameter);
         // Sliding keeps the popover open so you can keep adjusting.
         expect(find.byKey(const Key('pixel_pen_popover')), findsOneWidget);
+        expect(played, [Sfx.hiOpen, Sfx.hiClose, Sfx.hiOpen]);
+
+        // Tool with popover open: only closes it.
+        await tester.tap(find.byKey(const Key('tool_eraser')));
+        await tester.pumpAndSettle();
+        expect(played.sublist(3), [Sfx.hiClose]);
+
+        // Tools with popover closed: press sound.
+        await tester.tap(find.byKey(const Key('tool_eraser')));
+        await tester.pumpAndSettle();
+        // Pen from eraser selects pen, no popover.
+        await tester.tap(find.byKey(const Key('tool_pen')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('pixel_pen_popover')), findsNothing);
+        expect(played.sublist(4), [Sfx.openHold, Sfx.openHold]);
       },
     );
 

@@ -38,6 +38,9 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   List<DiscoveredMeshPeer> _p2pPeers;
   final List<DiscoveredMeshPeer> _cloudPeers;
   final List<Message> _rawMessages = [];
+
+  /// When set, [sendSketch] throws this.
+  Object? sendError;
   final Map<String, User> _usersById = {};
   final Map<String, Future<Object>> _decryptCache = {};
 
@@ -245,6 +248,7 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     DrawingPayload payload, {
     ContactEntry? recipient,
   }) async {
+    if (sendError != null) throw sendError!;
     if (recipient != null) {
       final msg = await Message.createEncrypted(
         id: generateId(),
@@ -340,4 +344,3 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     _activeUnicastStore.dispose();
   }
 }
-
