@@ -1,380 +1,106 @@
 import 'package:ditto_live/ditto_live.dart' show ConnectionType;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../address_book_store.dart';
 import '../mesh_peer_resolver.dart';
-import '../messenger_session.dart';
+import '../messenger_scope.dart';
+import '../ui/pixel_box.dart';
+import '../ui/pixel_theme.dart';
 import 'address_book_tab.dart';
 
-const _cardShape = RoundedRectangleBorder(
-  borderRadius: BorderRadius.all(Radius.circular(14)),
-  side: BorderSide(color: Color(0xFFCBD5E1)),
-);
+/// Pixel-styled confirmation dialog before resetting local identity & contacts.
+Future<bool> showPixelResetIdentityDialog(BuildContext context) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (dialogContext) {
+      final px = PixelScale.of(dialogContext);
+      return Material(
+        type: MaterialType.transparency,
+        child: Center(
+          child: Padding(
+            padding: EdgeInsets.all(px(6)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 360),
+              child: PixelBox(
+                shadow: 3,
+                borderColor: PixelPalette.danger,
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('RESET IDENTITY?', style: PixelText.title),
+                    SizedBox(height: px(3)),
+                    const Text(
+                      'Generates a new User ID and X25519 key pair and clears your local Address Book.',
+                      style: PixelText.body,
+                    ),
+                    SizedBox(height: px(5)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        PixelButton(
+                          onPressed: () =>
+                              Navigator.of(dialogContext).pop(false),
+                          child: const Text('CANCEL'),
+                        ),
+                        SizedBox(width: px(3)),
+                        PixelButton(
+                          key: const Key('confirm_reset_identity_button'),
+                          color: PixelPalette.danger,
+                          onPressed: () =>
+                              Navigator.of(dialogContext).pop(true),
+                          child: Text(
+                            'RESET',
+                            style: PixelText.label.copyWith(
+                              color: PixelPalette.paper,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+  return confirmed == true;
+}
 
-const _cardTitleStyle = TextStyle(
-  fontSize: 15,
-  fontWeight: FontWeight.w700,
-  color: Color(0xFF0F172A),
-);
-
-/// Mesh tab: Address Book, nearby peers, this device's identity, and sync
-/// settings.
+/// Mesh tab combining Address Book, nearby peers, device identity, and sync
+/// settings in the Pixel UI style, backed by [MessengerScope].
 class MeshTab extends StatelessWidget {
-  final MessengerSession session;
-  final TextEditingController nameController;
-  final ValueChanged<ContactEntry> onComposeToContact;
-  final ValueChanged<ContactEntry> onContactRemoved;
-  final VoidCallback onResetIdentity;
-  final void Function(String text) showSnack;
+  final ValueChanged<ContactEntry>? onCompose;
 
-  const MeshTab({
-    super.key,
-    required this.session,
-    required this.nameController,
-    required this.onComposeToContact,
-    required this.onContactRemoved,
-    required this.onResetIdentity,
-    required this.showSnack,
-  });
+  const MeshTab({super.key, this.onCompose});
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
+    final gap = SizedBox(height: px(4));
     return ListView(
       key: const Key('mesh_scroll_view'),
-      padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+      padding: EdgeInsets.fromLTRB(px(4), px(2), px(4), px(8)),
       children: [
-        AddressBookCard(
-          contacts: session.contacts,
-          onComposeToContact: onComposeToContact,
-          onRenameContact: (contact, nickname) async {
-            await session.renameContact(contact.userId, nickname);
-            if (!context.mounted) return;
-            showSnack('Updated contact');
-          },
-          onRemoveContact: (contact) async {
-            await session.removeContact(contact.userId);
-            if (!context.mounted) return;
-            onContactRemoved(contact);
-            showSnack('Removed ${contact.displayName}');
-          },
-        ),
-        const SizedBox(height: 12),
-        _NearbyPeersCard(
-          peers: session.nearbyPeers,
-          maxHops: session.meshConfig.maxHops,
-        ),
-        const SizedBox(height: 12),
-        _ThisDeviceCard(
-          session: session,
-          nameController: nameController,
-          showSnack: showSnack,
-        ),
-        const SizedBox(height: 12),
-        _SyncSettingsCard(
-          session: session,
-          onResetIdentity: onResetIdentity,
-        ),
+        AddressBookCard(onCompose: onCompose),
+        gap,
+        const NearbyPeersCard(),
+        gap,
+        const ThisDeviceCard(),
+        gap,
+        const SyncSettingsCard(),
       ],
     );
   }
 }
 
-class _NearbyPeersCard extends StatelessWidget {
-  final List<DiscoveredMeshPeer> peers;
-  final int maxHops;
-
-  const _NearbyPeersCard({required this.peers, required this.maxHops});
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      shape: _cardShape,
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Nearby mesh peers (≤ $maxHops hops)',
-                    style: _cardTitleStyle,
-                  ),
-                ),
-                Text(
-                  '${peers.length} active',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: peers.isNotEmpty
-                        ? const Color(0xFF059669)
-                        : const Color(0xFF64748B),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (peers.isEmpty)
-              const Text(
-                'No peers discovered in mesh range yet. Open the app on a second device with Bluetooth or Wi-Fi enabled.',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF64748B),
-                ),
-              )
-            else
-              for (var i = 0; i < peers.length; i++) ...[
-                if (i > 0) const Divider(height: 16),
-                _NearbyPeerRow(peer: peers[i]),
-              ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _ThisDeviceCard extends StatelessWidget {
-  final MessengerSession session;
-  final TextEditingController nameController;
-  final void Function(String text) showSnack;
-
-  const _ThisDeviceCard({
-    required this.session,
-    required this.nameController,
-    required this.showSnack,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final user = session.localUser.user;
-
-    return Material(
-      color: Colors.white,
-      shape: _cardShape,
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text('This device', style: _cardTitleStyle),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    key: const Key('display_name_field'),
-                    controller: nameController,
-                    textInputAction: TextInputAction.done,
-                    maxLength: MeshPeerResolver.maxDisplayNameChars,
-                    decoration: InputDecoration(
-                      labelText: 'Display name',
-                      hintText: 'e.g. Amber Pixel',
-                      counterText: '',
-                      isDense: true,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  key: const Key('save_name_button'),
-                  onPressed: () async {
-                    await session.updateDisplayName(nameController.text);
-                    if (!context.mounted) return;
-                    FocusScope.of(context).unfocus();
-                    showSnack('Saved display name');
-                  },
-                  child: const Text('Save name'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'User ID',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFF64748B),
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      SelectableText(
-                        user.id,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Copy User ID',
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: user.id));
-                    if (!context.mounted) return;
-                    showSnack('Copied User ID');
-                  },
-                  icon: const Icon(Icons.copy_rounded, size: 18),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Row(
-              children: [
-                Icon(
-                  user.publicKey != null
-                      ? Icons.verified_user_outlined
-                      : Icons.warning_amber_rounded,
-                  size: 16,
-                  color: user.publicKey != null
-                      ? const Color(0xFF059669)
-                      : const Color(0xFFD97706),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  user.publicKey != null
-                      ? 'X25519 key pair advertised in Presence'
-                      : 'Missing public key',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF475569),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SyncSettingsCard extends StatelessWidget {
-  final MessengerSession session;
-  final VoidCallback onResetIdentity;
-
-  const _SyncSettingsCard({
-    required this.session,
-    required this.onResetIdentity,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final meshConfig = session.meshConfig;
-
-    return Material(
-      color: Colors.white,
-      shape: _cardShape,
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SwitchListTile(
-            key: const Key('sync_active_switch'),
-            title: const Text(
-              'Sync Active',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF0F172A),
-              ),
-            ),
-            subtitle: Text(
-              session.isSyncActive
-                  ? 'Syncing drawings with peers'
-                  : 'Radio sync paused',
-              style: const TextStyle(
-                fontSize: 12,
-                color: Color(0xFF64748B),
-              ),
-            ),
-            value: session.isSyncActive,
-            onChanged: session.setSyncActive,
-          ),
-          if (meshConfig.devAllowCloudPeers) ...[
-            const Divider(height: 1),
-            SwitchListTile(
-              key: const Key('dev_cloud_peers_switch'),
-              title: const Text(
-                'Include Cloud Peers (Dev Only)',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF0F172A),
-                ),
-              ),
-              subtitle: const Text(
-                'Fallback for emulators without BLE or LAN P2P',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF64748B),
-                ),
-              ),
-              value: session.includeCloudPeersForDev,
-              onChanged: session.setIncludeCloudPeersForDev,
-            ),
-          ],
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Max nearby unicast hops: ${meshConfig.maxHops}',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Database ID: ${session.databaseId}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF64748B),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  key: const Key('reset_identity_button'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: const Color(0xFFE11D48),
-                    side: const BorderSide(color: Color(0xFFFDA4AF)),
-                  ),
-                  onPressed: onResetIdentity,
-                  icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                  label: const Text('Reset identity & Address Book'),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _NearbyPeerRow extends StatelessWidget {
-  final DiscoveredMeshPeer peer;
-
-  const _NearbyPeerRow({required this.peer});
+/// Pixel card listing discovered mesh peers within `maxHops`.
+class NearbyPeersCard extends StatelessWidget {
+  const NearbyPeersCard({super.key});
 
   static String _transportLabel(ConnectionType type) => switch (type) {
         ConnectionType.bluetooth => 'BLE',
@@ -386,63 +112,327 @@ class _NearbyPeerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final session = MessengerScope.of(context).session;
+    final peers = session.nearbyPeers;
+    final maxHops = session.meshConfig.maxHops;
+    final px = PixelScale.of(context);
+
+    return PixelBox(
+      shadow: 2,
+      padding: const EdgeInsets.all(5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'NEARBY MESH (<= $maxHops HOPS)',
+                  style: PixelText.title,
+                ),
+              ),
+              Text(
+                '${peers.length} ACTIVE',
+                style: PixelText.caption.copyWith(
+                  color: peers.isNotEmpty
+                      ? PixelPalette.success
+                      : PixelPalette.muted,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: px(3)),
+          if (peers.isEmpty)
+            const Text(
+              'No peers discovered in mesh range yet. Open the app on a second device with Bluetooth or Wi-Fi enabled.',
+              style: PixelText.caption,
+            )
+          else
+            for (var i = 0; i < peers.length; i++) ...[
+              if (i > 0) SizedBox(height: px(2)),
+              _buildPeerRow(px, peers[i]),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPeerRow(PixelScale px, DiscoveredMeshPeer peer) {
     final transports = peer.connectionTypes.map(_transportLabel).join(', ');
     final subtitleParts = <String>[
       if (peer.deviceName.trim().isNotEmpty) peer.deviceName.trim(),
       if (transports.isNotEmpty) transports,
     ];
+    final badgeColor =
+        peer.isCloudFallback ? PixelPalette.warning : PixelPalette.accent;
 
-    return Row(
-      children: [
-        const Icon(
-          Icons.smartphone_rounded,
-          size: 18,
-          color: Color(0xFF1D4ED8),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                peer.displayLabel,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF0F172A),
-                ),
-              ),
-              if (subtitleParts.isNotEmpty)
+    return PixelBox(
+      shadow: 1,
+      color: PixelPalette.surface,
+      padding: const EdgeInsets.all(4),
+      child: Row(
+        children: [
+          ColoredBox(
+            color: PixelPalette.success,
+            child: SizedBox.square(dimension: px(5)),
+          ),
+          SizedBox(width: px(3)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  subtitleParts.join(' · '),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF64748B),
-                  ),
+                  peer.displayLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PixelText.label,
                 ),
-            ],
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: peer.isCloudFallback
-                ? const Color(0xFFD97706).withValues(alpha: 0.14)
-                : const Color(0xFF1D4ED8).withValues(alpha: 0.10),
-            borderRadius: BorderRadius.circular(999),
-          ),
-          child: Text(
-            peer.hopBadgeLabel,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: peer.isCloudFallback
-                  ? const Color(0xFFB45309)
-                  : const Color(0xFF1D4ED8),
+                if (subtitleParts.isNotEmpty)
+                  Text(
+                    subtitleParts.join(' · '),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PixelText.caption,
+                  ),
+              ],
             ),
           ),
-        ),
-      ],
+          SizedBox(width: px(2)),
+          PixelBox(
+            shadow: 0,
+            cornerSteps: 0,
+            color: badgeColor,
+            borderColor: badgeColor,
+            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+            child: Text(
+              peer.hopBadgeLabel.toUpperCase(),
+              style: PixelText.caption.copyWith(
+                color: PixelPalette.paper,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pixel card for local display name, User ID copy, and X25519 key status.
+class ThisDeviceCard extends StatelessWidget {
+  const ThisDeviceCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = MessengerScope.of(context);
+    final user = ctrl.session.localUser.user;
+    final px = PixelScale.of(context);
+
+    return PixelBox(
+      shadow: 2,
+      padding: const EdgeInsets.all(5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('THIS DEVICE', style: PixelText.title),
+          SizedBox(height: px(3)),
+          Row(
+            children: [
+              Expanded(
+                child: PixelBox(
+                  shadow: 0,
+                  color: PixelPalette.paper,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 2,
+                  ),
+                  child: TextField(
+                    key: const Key('display_name_field'),
+                    controller: ctrl.nameController,
+                    textInputAction: TextInputAction.done,
+                    maxLength: MeshPeerResolver.maxDisplayNameChars,
+                    style: PixelText.body,
+                    decoration: const InputDecoration(
+                      hintText: 'Display name (e.g. Amber Pixel)',
+                      counterText: '',
+                      isDense: true,
+                      border: InputBorder.none,
+                    ),
+                  ),
+                ),
+              ),
+              SizedBox(width: px(3)),
+              PixelButton(
+                key: const Key('save_name_button'),
+                color: PixelPalette.accent,
+                onPressed: () async {
+                  await ctrl.saveDisplayName();
+                  if (context.mounted) {
+                    FocusScope.of(context).unfocus();
+                  }
+                },
+                child: Text(
+                  'SAVE',
+                  style: PixelText.label.copyWith(color: PixelPalette.paper),
+                ),
+              ),
+            ],
+          ),
+          SizedBox(height: px(4)),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('USER ID', style: PixelText.caption),
+                    Text(
+                      user.id,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PixelText.body,
+                    ),
+                  ],
+                ),
+              ),
+              SizedBox(width: px(3)),
+              PixelButton(
+                  onPressed: ctrl.copyUserId, child: const Text('COPY')),
+            ],
+          ),
+          SizedBox(height: px(3)),
+          Row(
+            children: [
+              ColoredBox(
+                color: user.publicKey != null
+                    ? PixelPalette.success
+                    : PixelPalette.warning,
+                child: SizedBox.square(dimension: px(5)),
+              ),
+              SizedBox(width: px(2)),
+              Expanded(
+                child: Text(
+                  user.publicKey != null
+                      ? 'X25519 key pair advertised in Presence'
+                      : 'Missing public key',
+                  style: PixelText.caption,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pixel card for radio sync toggle, dev cloud fallback, and identity reset.
+class SyncSettingsCard extends StatelessWidget {
+  const SyncSettingsCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = MessengerScope.of(context);
+    final session = ctrl.session;
+    final meshConfig = session.meshConfig;
+    final px = PixelScale.of(context);
+
+    return PixelBox(
+      shadow: 2,
+      padding: const EdgeInsets.all(5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('RADIO & SYNC', style: PixelText.title),
+          SizedBox(height: px(3)),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('SYNC ACTIVE', style: PixelText.label),
+                    Text(
+                      session.isSyncActive
+                          ? 'Syncing drawings with peers'
+                          : 'Radio sync paused',
+                      style: PixelText.caption,
+                    ),
+                  ],
+                ),
+              ),
+              PixelButton(
+                key: const Key('sync_active_switch'),
+                color: session.isSyncActive
+                    ? PixelPalette.success
+                    : PixelPalette.warning,
+                onPressed: () => session.setSyncActive(!session.isSyncActive),
+                child: Text(
+                  session.isSyncActive ? 'ON' : 'PAUSED',
+                  style: PixelText.label.copyWith(color: PixelPalette.paper),
+                ),
+              ),
+            ],
+          ),
+          if (meshConfig.devAllowCloudPeers) ...[
+            SizedBox(height: px(3)),
+            Row(
+              children: [
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('DEV CLOUD PEERS', style: PixelText.label),
+                      Text(
+                        'Fallback for emulators without BLE/LAN',
+                        style: PixelText.caption,
+                      ),
+                    ],
+                  ),
+                ),
+                PixelButton(
+                  key: const Key('dev_cloud_peers_switch'),
+                  color: session.includeCloudPeersForDev
+                      ? PixelPalette.accent
+                      : PixelPalette.panel,
+                  onPressed: () => session.setIncludeCloudPeersForDev(
+                    !session.includeCloudPeersForDev,
+                  ),
+                  child: Text(
+                    session.includeCloudPeersForDev ? 'ON' : 'OFF',
+                    style: PixelText.label.copyWith(
+                      color: session.includeCloudPeersForDev
+                          ? PixelPalette.paper
+                          : PixelPalette.ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          SizedBox(height: px(4)),
+          Text(
+            'MAX HOPS: ${meshConfig.maxHops} · DB: ${session.databaseId}',
+            style: PixelText.caption,
+          ),
+          SizedBox(height: px(4)),
+          PixelButton(
+            key: const Key('reset_identity_button'),
+            color: PixelPalette.danger,
+            onPressed: () async {
+              if (await showPixelResetIdentityDialog(context)) {
+                await ctrl.resetIdentity();
+              }
+            },
+            child: Text(
+              'RESET IDENTITY & ADDRESS BOOK',
+              textAlign: TextAlign.center,
+              style: PixelText.label.copyWith(color: PixelPalette.paper),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

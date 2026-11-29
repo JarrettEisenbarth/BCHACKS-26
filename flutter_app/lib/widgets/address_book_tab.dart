@@ -1,90 +1,70 @@
 import 'package:flutter/material.dart';
 
 import '../address_book_store.dart';
+import '../messenger_scope.dart';
+import '../ui/pixel_box.dart';
+import '../ui/pixel_theme.dart';
 
-/// Card section displaying automatically discovered contacts in the Address Book
-/// with quick-address, nickname editing, and contact removal actions.
+/// Pixel-styled Address Book card backed by [MessengerScope].
 class AddressBookCard extends StatelessWidget {
-  final List<ContactEntry> contacts;
-  final ValueChanged<ContactEntry> onComposeToContact;
-  final Future<void> Function(ContactEntry contact, String? nickname)
-      onRenameContact;
-  final Future<void> Function(ContactEntry contact) onRemoveContact;
+  final ValueChanged<ContactEntry>? onCompose;
 
-  const AddressBookCard({
-    super.key,
-    required this.contacts,
-    required this.onComposeToContact,
-    required this.onRenameContact,
-    required this.onRemoveContact,
-  });
+  const AddressBookCard({super.key, this.onCompose});
 
-  Future<void> _promptRename(BuildContext context, ContactEntry contact) async {
+  Future<void> _promptRename(
+    BuildContext context,
+    MessengerController ctrl,
+    ContactEntry contact,
+  ) async {
     final submitted = await showDialog<String>(
       context: context,
       builder: (_) => _ContactNicknameDialog(contact: contact),
     );
-    if (submitted == null) return;
-    await onRenameContact(contact, submitted);
+    if (submitted != null) {
+      await ctrl.renameContact(contact, submitted);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: Color(0xFFCBD5E1)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Address Book',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                ),
-                Text(
-                  '${contacts.length} saved',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: Color(0xFF64748B),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (contacts.isEmpty)
-              const Text(
-                'Peers are added here automatically when you receive a unicast sketch from them.',
-                style: TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF64748B),
-                ),
-              )
-            else
-              for (var i = 0; i < contacts.length; i++) ...[
-                if (i > 0) const Divider(height: 16),
-                _ContactRow(
-                  contact: contacts[i],
-                  onCompose: () => onComposeToContact(contacts[i]),
-                  onRename: () => _promptRename(context, contacts[i]),
-                  onRemove: () => onRemoveContact(contacts[i]),
-                ),
-              ],
-          ],
-        ),
+    final ctrl = MessengerScope.of(context);
+    final contacts = ctrl.session.contacts;
+    final px = PixelScale.of(context);
+
+    return PixelBox(
+      shadow: 2,
+      padding: const EdgeInsets.all(5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text('ADDRESS BOOK', style: PixelText.title),
+              ),
+              Text('${contacts.length} SAVED', style: PixelText.caption),
+            ],
+          ),
+          SizedBox(height: px(3)),
+          if (contacts.isEmpty)
+            const Text(
+              'Peers are added automatically when you receive a sketch from them.',
+              style: PixelText.caption,
+            )
+          else
+            for (var i = 0; i < contacts.length; i++) ...[
+              if (i > 0) SizedBox(height: px(3)),
+              _ContactRow(
+                contact: contacts[i],
+                onCompose: () {
+                  ctrl.composeTo(contacts[i], announce: onCompose != null);
+                  onCompose?.call(contacts[i]);
+                },
+                onRename: () => _promptRename(context, ctrl, contacts[i]),
+                onRemove: () => ctrl.removeContact(contacts[i]),
+              ),
+            ],
+        ],
       ),
     );
   }
@@ -105,6 +85,7 @@ class _ContactRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final px = PixelScale.of(context);
     final hasDistinctRemoteName = contact.nickname != null &&
         contact.nickname!.trim().isNotEmpty &&
         contact.name.trim().isNotEmpty &&
@@ -113,80 +94,94 @@ class _ContactRow extends StatelessWidget {
     final subtitleParts = <String>[
       if (hasDistinctRemoteName) contact.name.trim(),
       'ID ${contact.shortId}',
-      contact.hasPublicKey ? 'Key saved' : 'No key yet',
+      contact.hasPublicKey ? 'E2EE KEY' : 'NO KEY',
     ];
 
-    return Row(
-      children: [
-        CircleAvatar(
-          radius: 17,
-          backgroundColor: const Color(0xFF1D4ED8).withValues(alpha: 0.12),
-          child: Text(
-            contact.displayName.characters.first.toUpperCase(),
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF1D4ED8),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final initial = contact.displayName.trim().isEmpty
+        ? '?'
+        : contact.displayName.trim().characters.first.toUpperCase();
+
+    return PixelBox(
+      shadow: 1,
+      color: PixelPalette.surface,
+      padding: const EdgeInsets.all(4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
             children: [
-              Text(
-                contact.displayName,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: Color(0xFF0F172A),
+              PixelBox(
+                shadow: 0,
+                cornerSteps: 0,
+                color: PixelPalette.accent,
+                borderColor: PixelPalette.accent,
+                padding: EdgeInsets.zero,
+                child: SizedBox.square(
+                  dimension: px(16),
+                  child: Center(
+                    child: Text(
+                      initial,
+                      style: PixelText.label.copyWith(
+                        color: PixelPalette.paper,
+                      ),
+                    ),
+                  ),
                 ),
               ),
-              Text(
-                subtitleParts.join(' · '),
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Color(0xFF64748B),
+              SizedBox(width: px(3)),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      contact.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PixelText.label,
+                    ),
+                    Text(
+                      subtitleParts.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PixelText.caption,
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
-        ),
-        IconButton(
-          key: Key('address_contact_${contact.userId}'),
-          tooltip: 'Draw to ${contact.displayName}',
-          visualDensity: VisualDensity.compact,
-          onPressed: onCompose,
-          icon: const Icon(
-            Icons.brush_rounded,
-            size: 19,
-            color: Color(0xFF1D4ED8),
+          SizedBox(height: px(3)),
+          Wrap(
+            spacing: px(2),
+            runSpacing: px(2),
+            children: [
+              PixelButton(
+                key: Key('address_contact_${contact.userId}'),
+                color: PixelPalette.accent,
+                onPressed: onCompose,
+                child: Text(
+                  'DRAW',
+                  style: PixelText.label.copyWith(color: PixelPalette.paper),
+                ),
+              ),
+              PixelButton(
+                key: Key('rename_contact_${contact.userId}'),
+                onPressed: onRename,
+                child: const Text('NAME'),
+              ),
+              PixelButton(
+                key: Key('remove_contact_${contact.userId}'),
+                color: PixelPalette.danger,
+                onPressed: onRemove,
+                child: Text(
+                  'DEL',
+                  style: PixelText.label.copyWith(color: PixelPalette.paper),
+                ),
+              ),
+            ],
           ),
-        ),
-        IconButton(
-          key: Key('rename_contact_${contact.userId}'),
-          tooltip: 'Edit nickname',
-          visualDensity: VisualDensity.compact,
-          onPressed: onRename,
-          icon: const Icon(
-            Icons.edit_outlined,
-            size: 19,
-            color: Color(0xFF475569),
-          ),
-        ),
-        IconButton(
-          key: Key('remove_contact_${contact.userId}'),
-          tooltip: 'Remove contact',
-          visualDensity: VisualDensity.compact,
-          onPressed: onRemove,
-          icon: const Icon(
-            Icons.delete_outline_rounded,
-            size: 19,
-            color: Color(0xFFE11D48),
-          ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -219,32 +214,80 @@ class _ContactNicknameDialogState extends State<_ContactNicknameDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Contact nickname'),
-      content: TextField(
-        key: const Key('contact_nickname_field'),
-        controller: _controller,
-        autofocus: true,
-        maxLength: 48,
-        decoration: InputDecoration(
-          labelText: 'Local nickname',
-          hintText: widget.contact.name.isNotEmpty
-              ? widget.contact.name
-              : 'Peer ${widget.contact.shortId}',
-          helperText: 'Leave blank to use peer display name',
+    final px = PixelScale.of(context);
+    return Material(
+      type: MaterialType.transparency,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.all(px(6)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: PixelBox(
+              shadow: 3,
+              padding: const EdgeInsets.all(6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('CONTACT NICKNAME', style: PixelText.title),
+                  SizedBox(height: px(4)),
+                  PixelBox(
+                    shadow: 0,
+                    color: PixelPalette.paper,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    child: TextField(
+                      key: const Key('contact_nickname_field'),
+                      controller: _controller,
+                      autofocus: true,
+                      maxLength: 48,
+                      style: PixelText.body,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        border: InputBorder.none,
+                        counterText: '',
+                        hintText: widget.contact.name.isNotEmpty
+                            ? widget.contact.name
+                            : 'Peer ${widget.contact.shortId}',
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: px(2)),
+                  const Text(
+                    'Leave blank to use peer display name',
+                    style: PixelText.caption,
+                  ),
+                  SizedBox(height: px(4)),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      PixelButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        child: const Text('CANCEL'),
+                      ),
+                      SizedBox(width: px(3)),
+                      PixelButton(
+                        key: const Key('save_nickname_button'),
+                        color: PixelPalette.accent,
+                        onPressed: () =>
+                            Navigator.of(context).pop(_controller.text),
+                        child: Text(
+                          'SAVE',
+                          style: PixelText.label.copyWith(
+                            color: PixelPalette.paper,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('save_nickname_button'),
-          onPressed: () => Navigator.of(context).pop(_controller.text),
-          child: const Text('Save'),
-        ),
-      ],
     );
   }
 }
