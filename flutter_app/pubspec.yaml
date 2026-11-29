@@ -75,6 +75,7 @@ flutter:
     # "Draw here!" hint shown on a blank canvas
     - assets/draw_here_guide.png
     - assets/figma/
+    - assets/reactions/
     - assets/fonts/licenses/
 
   fonts:

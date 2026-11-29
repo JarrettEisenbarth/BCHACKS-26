@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../../drawing_model.dart' show kBitmapHeight, kBitmapWidth;
@@ -15,6 +16,7 @@ import '../pixel_slide.dart';
 import '../pixel_theme.dart';
 import '../retro_bevel.dart';
 import 'message_viewer.dart';
+import 'reaction_picker.dart';
 
 /// Inbox screen: one retro window per person, and inside a thread one window
 /// per sketch. Chrome matches Figma `inbox` (`16:1355`).
@@ -166,15 +168,44 @@ class _PictoInboxScreenState extends State<PictoInboxScreen> {
     required Message message,
     required double bodyHeight,
     required VoidCallback onTap,
+    ValueChanged<Rect>? onLongPress,
   }) {
     return SizedBox(
       height: bodyHeight,
       width: double.infinity,
-      child: GestureDetector(
-        onTap: onTap,
-        child: DecryptedDrawingView(session: session, message: message),
+      child: Builder(
+        builder: (bodyContext) {
+          return GestureDetector(
+            key: Key('sketch_body_${_messageCardId(message)}'),
+            onTap: onTap,
+            onLongPress: onLongPress == null
+                ? null
+                : () {
+                    final box = bodyContext.findRenderObject() as RenderBox?;
+                    if (box == null || !box.hasSize) return;
+                    onLongPress(box.localToGlobal(Offset.zero) & box.size);
+                  },
+            child: DecryptedDrawingView(session: session, message: message),
+          );
+        },
       ),
     );
+  }
+
+  Future<void> _reactToMessage(
+    MessengerController ctrl,
+    Message message,
+    Rect anchor,
+  ) async {
+    HapticFeedback.selectionClick();
+    final selected = message.reactionsBy(ctrl.session.localUser.id).toSet();
+    final reactionId = await showReactionPicker(
+      context,
+      anchor: anchor,
+      selected: selected,
+    );
+    if (reactionId == null) return;
+    await ctrl.session.toggleReaction(message, reactionId);
   }
 
   String _threadCardId(ChatThread thread) => 'thread:${thread.peerId}';
@@ -256,6 +287,9 @@ class _PictoInboxScreenState extends State<PictoInboxScreen> {
         message: message,
         bodyHeight: bodyHeight,
         onTap: () => _openViewer(ctrl, message, title),
+        onLongPress: message.id == null
+            ? null
+            : (anchor) => unawaited(_reactToMessage(ctrl, message, anchor)),
       ),
     );
   }
@@ -387,6 +421,20 @@ class _PictoInboxScreenState extends State<PictoInboxScreen> {
                       ),
                     ),
                   ),
+                  if (message.id != null && message.allReactions.isNotEmpty)
+                    Align(
+                      alignment: alignment,
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: ReactionBar(
+                          message: message,
+                          localUserId: myId,
+                          onToggle: (reactionId) => unawaited(
+                            ctrl.session.toggleReaction(message, reactionId),
+                          ),
+                        ),
+                      ),
+                    ),
                   Align(
                     alignment: alignment,
                     child: Padding(

@@ -65,6 +65,7 @@ abstract class MessengerSession implements Listenable {
   });
   Future<void> clearActiveUnicast();
   Future<void> markMessageSeen(String messageId);
+  Future<void> toggleReaction(Message message, String reactionId);
   Future<void> deleteMessage(Message message);
   Future<void> disposeSession();
 }
@@ -653,6 +654,55 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
       _safeNotify();
     }
     await _repository.markSeen(messageId);
+  }
+
+  @override
+  Future<void> toggleReaction(Message message, String reactionId) async {
+    final id = message.id;
+    if (id == null) return;
+    final asSender = message.senderId == _localUser.id;
+    final asRecipient = message.recipientId == _localUser.id;
+    if (!asSender && !asRecipient) return;
+
+    final current =
+        asSender ? message.senderReactions : message.recipientReactions;
+    final next = List<String>.of(current);
+    if (next.contains(reactionId)) {
+      next.removeWhere((r) => r == reactionId);
+    } else {
+      next.add(reactionId);
+    }
+
+    Message patched(Message target) => asSender
+        ? target.copyWith(senderReactions: next)
+        : target.copyWith(recipientReactions: next);
+
+    var changed = false;
+    final raw = List<Message>.of(_rawObservedMessages);
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i].id == id) {
+        raw[i] = patched(raw[i]);
+        changed = true;
+      }
+    }
+    final visible = List<Message>.of(_messages);
+    for (var i = 0; i < visible.length; i++) {
+      if (visible[i].id == id) {
+        visible[i] = patched(visible[i]);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _rawObservedMessages = List.unmodifiable(raw);
+      _messages = List.unmodifiable(visible);
+      _safeNotify();
+    }
+
+    await _repository.setReactions(
+      id,
+      asSender: asSender,
+      reactions: next,
+    );
   }
 
   @override

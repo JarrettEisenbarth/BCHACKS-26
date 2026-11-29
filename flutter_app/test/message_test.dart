@@ -115,5 +115,64 @@ void main() {
       expect(updated.deleted, true);
       expect(updated.timestamp, timestamp);
     });
+
+    test('reaction lists round-trip through JSON', () {
+      final original = {
+        '_id': 'msg-react-1',
+        'senderId': 'user-alice',
+        'recipientId': 'user-bob',
+        'drawing': const {},
+        'seen': false,
+        'deleted': false,
+        'timestamp': '2026-11-28T21:15:00.000Z',
+        'senderReactions': ['heart', 'star'],
+        'recipientReactions': ['laugh'],
+      };
+
+      final message = Message.fromJson(original);
+
+      expect(message.senderReactions, ['heart', 'star']);
+      expect(message.recipientReactions, ['laugh']);
+      expect(message.toJson(), equals(original));
+    });
+
+    test('reaction fields default empty and skip non-string entries', () {
+      final missing = Message.fromJson({
+        'senderId': 'user-alice',
+        'recipientId': 'user-bob',
+        'drawing': const {},
+        'timestamp': '2026-11-28T21:15:00.000Z',
+      });
+      expect(missing.senderReactions, isEmpty);
+      expect(missing.recipientReactions, isEmpty);
+      expect(missing.toJson().containsKey('senderReactions'), isFalse);
+      expect(missing.toJson().containsKey('recipientReactions'), isFalse);
+
+      final mixed = Message.fromJson({
+        'senderId': 'user-alice',
+        'recipientId': 'user-bob',
+        'drawing': const {},
+        'timestamp': '2026-11-28T21:15:00.000Z',
+        'senderReactions': ['heart', 4, null, 'wow'],
+        'recipientReactions': 'not-a-list',
+      });
+      expect(mixed.senderReactions, ['heart', 'wow']);
+      expect(mixed.recipientReactions, isEmpty);
+    });
+
+    test('reactionsBy returns sender, recipient, or empty for a stranger', () {
+      final message = Message(
+        senderId: 'user-alice',
+        recipientId: 'user-bob',
+        drawing: const {},
+        senderReactions: const ['heart'],
+        recipientReactions: const ['wow', 'star'],
+      );
+
+      expect(message.reactionsBy('user-alice'), ['heart']);
+      expect(message.reactionsBy('user-bob'), ['wow', 'star']);
+      expect(message.reactionsBy('user-carol'), isEmpty);
+      expect(message.allReactions, ['heart', 'wow', 'star']);
+    });
   });
 }

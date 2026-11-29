@@ -19,6 +19,8 @@ class Message {
   final bool seen;
   final bool deleted;
   final DateTime timestamp;
+  final List<String> senderReactions;
+  final List<String> recipientReactions;
 
   /// Optional sender display name attached on outgoing unicasts so peers can
   /// identify and enroll the sender immediately upon receipt.
@@ -41,6 +43,8 @@ class Message {
     this.encrypted = false,
     this.seen = false,
     this.deleted = false,
+    this.senderReactions = const [],
+    this.recipientReactions = const [],
     DateTime? timestamp,
     this.senderName,
     this.senderPublicKey,
@@ -124,6 +128,22 @@ class Message {
   /// Returns `true` if this message is addressed to [user].
   bool isFor(User user) => recipientId == user.id;
 
+  static List<String> _reactionList(Object? value) => [
+        if (value is List)
+          for (final item in value)
+            if (item is String) item,
+      ];
+
+  /// Returns the reaction ids written by [userId]'s side of this 1:1 message.
+  List<String> reactionsBy(String userId) {
+    if (senderId == userId) return senderReactions;
+    if (recipientId == userId) return recipientReactions;
+    return const [];
+  }
+
+  /// Both participants' reaction ids, for rendering.
+  List<String> get allReactions => [...senderReactions, ...recipientReactions];
+
   /// Returns `true` if [user] is allowed to read this message (either it is
   /// unencrypted, or [user] is the sender or addressed recipient).
   bool canBeReadBy(User user) => !encrypted || isFrom(user) || isFor(user);
@@ -140,6 +160,8 @@ class Message {
         senderName: json['senderName'] as String?,
         senderPublicKey: json['senderPublicKey'] as String?,
         batchId: json['batchId'] as String?,
+        senderReactions: _reactionList(json['senderReactions']),
+        recipientReactions: _reactionList(json['recipientReactions']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -154,6 +176,9 @@ class Message {
         if (senderName != null) 'senderName': senderName,
         if (senderPublicKey != null) 'senderPublicKey': senderPublicKey,
         if (batchId != null) 'batchId': batchId,
+        if (senderReactions.isNotEmpty) 'senderReactions': senderReactions,
+        if (recipientReactions.isNotEmpty)
+          'recipientReactions': recipientReactions,
       };
 
   Message copyWith({
@@ -168,6 +193,8 @@ class Message {
     String? senderName,
     String? senderPublicKey,
     String? batchId,
+    List<String>? senderReactions,
+    List<String>? recipientReactions,
   }) =>
       Message(
         id: id ?? this.id,
@@ -181,5 +208,7 @@ class Message {
         senderName: senderName ?? this.senderName,
         senderPublicKey: senderPublicKey ?? this.senderPublicKey,
         batchId: batchId ?? this.batchId,
+        senderReactions: senderReactions ?? this.senderReactions,
+        recipientReactions: recipientReactions ?? this.recipientReactions,
       );
 }
