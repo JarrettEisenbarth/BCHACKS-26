@@ -22,11 +22,13 @@ class DrawingPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final payload = DrawingPayload.tryParse(rawDrawing);
+    final backgroundColor =
+        payload != null ? Color(payload.palette.first) : kPaperColor;
 
     return PixelBox(
       shadow: 0,
       cornerSteps: 0,
-      color: PixelPalette.surface,
+      color: backgroundColor,
       padding: EdgeInsets.zero,
       child: payload == null
           ? const Center(

@@ -224,7 +224,7 @@ class _InboxTabState extends State<InboxTab> {
                                 Text(
                                   discord == actual
                                       ? actual
-                                      : '$discord · $actual',
+                                      : discord,
                                   style: PixelText.caption,
                                 ),
                               ],
@@ -315,7 +315,7 @@ class _InboxTabState extends State<InboxTab> {
                 Text('NO CHATS YET', style: PixelText.title),
                 SizedBox(height: 6),
                 Text(
-                  'Send a main unicast sketch to nearby peers or pick a saved contact to start chatting.',
+                  'Send a broadcast to nearby peers to start chatting.',
                   textAlign: TextAlign.center,
                   style: PixelText.caption,
                 ),
@@ -372,9 +372,9 @@ class _InboxTabState extends State<InboxTab> {
         ? 'No sketches yet'
         : isOutgoing
             ? (latest.encrypted
-                ? 'You: encrypted sketch'
-                : 'You: nearby sketch')
-            : (latest.encrypted ? 'Encrypted sketch' : 'Nearby intro sketch');
+                ? 'You: sketch'
+                : 'You: broadcast sketch')
+            : (latest.encrypted ? 'sketch' : 'broadcast sketch');
 
     return GestureDetector(
       key: Key('chat_thread_${thread.peerId}'),
@@ -488,7 +488,7 @@ class _InboxTabState extends State<InboxTab> {
   ) {
     final px = PixelScale.of(context);
     final statusParts = <String>[
-      thread.hasPublicKey ? 'E2EE' : 'MESH',
+      thread.hasPublicKey ? 'PRIVATE' : 'BROADCAST',
       if (thread.nearbyPeer != null) thread.nearbyPeer!.hopBadgeLabel,
     ];
 
@@ -856,7 +856,7 @@ class _SecurityModePill extends StatelessWidget {
       color: PixelPalette.paper,
       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
       child: Text(
-        encrypted ? 'E2EE' : 'MESH',
+        encrypted ? 'PRIVATE' : 'BROADCAST',
         style: PixelText.caption.copyWith(
           color: color,
           fontWeight: FontWeight.w700,

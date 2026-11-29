@@ -32,7 +32,7 @@ Future<bool> showPixelResetIdentityDialog(BuildContext context) async {
                     const Text('RESET IDENTITY?', style: PixelText.title),
                     SizedBox(height: px(3)),
                     const Text(
-                      'Generates a new User ID and X25519 key pair and clears your local Address Book.',
+                      'Generates a new User ID, encryption keys, and clears your local Address Book.',
                       style: PixelText.body,
                     ),
                     SizedBox(height: px(5)),
@@ -127,7 +127,7 @@ class NearbyPeersCard extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'NEARBY MESH (<= $maxHops HOPS)',
+                  'NEARBY MESH',
                   style: PixelText.title,
                 ),
               ),
@@ -254,7 +254,7 @@ class ThisDeviceCard extends StatelessWidget {
                     maxLength: MeshPeerResolver.maxDisplayNameChars,
                     style: PixelText.body,
                     decoration: const InputDecoration(
-                      hintText: 'Display name (e.g. Amber Pixel)',
+                      hintText: 'Display name (e.g. Amber)',
                       counterText: '',
                       isDense: true,
                       border: InputBorder.none,
@@ -309,15 +309,6 @@ class ThisDeviceCard extends StatelessWidget {
                     ? PixelPalette.success
                     : PixelPalette.warning,
                 child: SizedBox.square(dimension: px(5)),
-              ),
-              SizedBox(width: px(2)),
-              Expanded(
-                child: Text(
-                  user.publicKey != null
-                      ? 'X25519 key pair advertised in Presence'
-                      : 'Missing public key',
-                  style: PixelText.caption,
-                ),
               ),
             ],
           ),

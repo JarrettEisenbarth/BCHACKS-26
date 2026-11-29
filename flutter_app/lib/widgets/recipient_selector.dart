@@ -43,7 +43,7 @@ class RecipientSelector extends StatelessWidget {
                         children: [
                           const Expanded(
                             child: Text(
-                              'CHOOSE RECIPIENT',
+                              'CHOOSE RECIEVER',
                               style: PixelText.title,
                             ),
                           ),
@@ -75,8 +75,8 @@ class RecipientSelector extends StatelessWidget {
                             children: [
                               Text(
                                 session.activeUnicast != null
-                                    ? 'MAIN UNICAST (REPLACE INTRO)'
-                                    : 'MAIN UNICAST (NEARBY INTRO)',
+                                    ? 'REPLACE BROADCAST'
+                                    : 'SET BROADCAST',
                                 style: PixelText.label,
                               ),
                               SizedBox(height: px(1)),
@@ -93,7 +93,7 @@ class RecipientSelector extends StatelessWidget {
                       SizedBox(height: px(2)),
                       if (contacts.isEmpty)
                         const Text(
-                          'Address Book is empty. Receive a unicast from a nearby peer to add them.',
+                          'Address Book is empty. Receive broadcasts from nearby peers to add them.',
                           style: PixelText.caption,
                         )
                       else
@@ -144,13 +144,6 @@ class RecipientSelector extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(contact.displayName, style: PixelText.label),
-            Text(
-              contact.hasPublicKey
-                  ? 'ID ${contact.shortId} · E2EE'
-                  : 'ID ${contact.shortId} · awaiting key',
-              style: PixelText.caption,
-            ),
-          ],
         ),
       ),
     );
@@ -190,7 +183,7 @@ class RecipientSelector extends StatelessWidget {
               child: Text(
                 isDirect
                     ? 'To: ${selected.displayName}'
-                    : 'Main unicast · $nearbyCount $peerNoun <= $maxHops hops',
+                    : 'Broadcast · $nearbyCount $peerNoun <= $maxHops hops',
                 key: const Key('nearby_target_banner'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
