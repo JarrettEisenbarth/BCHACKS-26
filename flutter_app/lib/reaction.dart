@@ -13,34 +13,29 @@ class Reaction {
 
 const kReactions = [
   Reaction(
+    id: 'poop',
+    asset: 'assets/reactions/poop.svg',
+    label: 'Poop',
+  ),
+  Reaction(
+    id: 'scream',
+    asset: 'assets/reactions/scream.svg',
+    label: 'Scream',
+  ),
+  Reaction(
+    id: 'eyes',
+    asset: 'assets/reactions/eyes.svg',
+    label: 'Eyes',
+  ),
+  Reaction(
+    id: 'fire',
+    asset: 'assets/reactions/fire.svg',
+    label: 'Fire',
+  ),
+  Reaction(
     id: 'heart',
     asset: 'assets/reactions/heart.svg',
     label: 'Heart',
-  ),
-  Reaction(
-    id: 'thumbs_up',
-    asset: 'assets/reactions/thumbs_up.svg',
-    label: 'Thumbs up',
-  ),
-  Reaction(
-    id: 'laugh',
-    asset: 'assets/reactions/laugh.svg',
-    label: 'Laughing',
-  ),
-  Reaction(
-    id: 'wow',
-    asset: 'assets/reactions/wow.svg',
-    label: 'Wow',
-  ),
-  Reaction(
-    id: 'sad',
-    asset: 'assets/reactions/sad.svg',
-    label: 'Sad',
-  ),
-  Reaction(
-    id: 'star',
-    asset: 'assets/reactions/star.svg',
-    label: 'Star',
   ),
 ];
 

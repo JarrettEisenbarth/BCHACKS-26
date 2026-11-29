@@ -76,14 +76,14 @@ void main() {
         findsOneWidget,
       );
 
-      await pick('sketch_body_incoming-1', 'star');
-      expect(stored('incoming-1').recipientReactions, contains('star'));
+      await pick('sketch_body_incoming-1', 'fire');
+      expect(stored('incoming-1').recipientReactions, contains('fire'));
       expect(
         find.byKey(const Key('reaction_chip_incoming-1_heart')),
         findsOneWidget,
       );
       expect(
-        find.byKey(const Key('reaction_chip_incoming-1_star')),
+        find.byKey(const Key('reaction_chip_incoming-1_fire')),
         findsOneWidget,
       );
 
@@ -94,7 +94,7 @@ void main() {
         findsNothing,
       );
       expect(
-        find.byKey(const Key('reaction_chip_incoming-1_star')),
+        find.byKey(const Key('reaction_chip_incoming-1_fire')),
         findsOneWidget,
       );
 

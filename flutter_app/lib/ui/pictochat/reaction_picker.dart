@@ -12,7 +12,7 @@ Future<String?> showReactionPicker(
   required Rect anchor,
   required Set<String> selected,
 }) {
-  const pickerWidth = 210.0;
+  const pickerWidth = 180.0;
   const pickerHeight = 40.0;
   const margin = 8.0;
   final screen = MediaQuery.sizeOf(context);
