@@ -305,37 +305,31 @@ void main() {
       expect(c.canUndo, isFalse);
     });
 
-    testWidgets('tap outside hides keyboard, tap text brings it back',
+    testWidgets('tap on text brings keyboard back, tap outside deselects',
         (tester) async {
       final c = DrawingCanvasController();
       addTearDown(c.dispose);
       await pumpCanvas(tester, c);
       await tapTextButton(tester);
       await tester.enterText(find.byKey(const Key('canvas_text_input')), 'Hey');
-      await tester.pump();
-      final surface = find.byKey(const Key('sketch_text_gestures'));
-      final box = tester.getRect(surface);
-      final b = c.selectedTextBounds!;
-      final onText = box.topLeft + b.center * (box.width / c.width);
-      await tester.tapAt(box.bottomRight - const Offset(10, 10));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pump();
       expect(tester.testTextInput.isVisible, isFalse);
       expect(c.hasSelectedText, isTrue);
 
-      await tester.tapAt(onText);
+      final surface = find.byKey(const Key('sketch_text_gestures'));
+      final box = tester.getRect(surface);
+      final b = c.selectedTextBounds!;
+      await tester.tapAt(box.topLeft + b.center * (box.width / c.width));
       await tester.pump();
       expect(tester.testTextInput.isVisible, isTrue);
-      expect(
-        tester
-            .widget<EditableText>(find.byKey(const Key('canvas_text_input')))
-            .controller
-            .text,
-        'Hey',
-      );
 
-      await tapDone(tester);
+      await tester.tapAt(box.bottomRight - const Offset(10, 10));
+      await tester.pump();
+      expect(tester.testTextInput.isVisible, isFalse);
       expect(c.hasSelectedText, isFalse);
       expect(c.textCount, 1);
+      expect(find.byKey(const Key('sketch_text_gestures')), findsNothing);
     });
 
     testWidgets('undo while typing closes the keyboard', (tester) async {

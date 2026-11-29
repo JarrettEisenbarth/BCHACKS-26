@@ -44,6 +44,7 @@ dependencies:
   cryptography: ^2.9.0
   shared_preferences: ^2.5.6
   flutter_svg: ^2.0.17
+  audioplayers: ^6.8.1
 
 dev_dependencies:
   flutter_test:
@@ -75,7 +76,9 @@ flutter:
     # "Draw here!" hint shown on a blank canvas
     - assets/draw_here_guide.png
     - assets/figma/
+    - assets/reactions/
     - assets/fonts/licenses/
+    - assets/sounds/
 
   fonts:
     - family: Dogica

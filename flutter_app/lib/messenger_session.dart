@@ -65,6 +65,7 @@ abstract class MessengerSession implements Listenable {
   });
   Future<void> clearActiveUnicast();
   Future<void> markMessageSeen(String messageId);
+  Future<void> toggleReaction(Message message, String reactionId);
   Future<void> deleteMessage(Message message);
   Future<void> disposeSession();
 }
@@ -386,8 +387,10 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   /// Builds the Inbox message list enforcing the single-main-unicast contract:
-  /// - Outgoing unencrypted unicasts are represented solely by [activeUnicast]
-  ///   (even when 0 peers have come in range yet).
+  /// - Outgoing unencrypted unicasts keep the newest wire copy per recipient
+  ///   so each peer's thread shows what was sent to them, and [activeUnicast]
+  ///   is appended as the representative Sent card (even when 0 peers have
+  ///   come in range yet).
   /// - Incoming unencrypted unicasts keep only the newest introduction per
   ///   remote sender, while all encrypted direct messages are preserved.
   static List<Message> buildDisplayMessages(
@@ -397,12 +400,17 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }) {
     final localUserId = localUser.id;
     final seenIncomingUnicastSenders = <String>{};
+    final seenOutgoingUnicastRecipients = <String>{};
     final result = <Message>[];
 
     for (final message in sortedMessages) {
       if (message.deleted) continue;
       if (message.senderId == localUserId) {
-        if (!message.encrypted) continue;
+        if (!message.encrypted) {
+          final recipient = message.recipientId?.trim();
+          if (recipient == null || recipient.isEmpty) continue;
+          if (!seenOutgoingUnicastRecipients.add(recipient)) continue;
+        }
         result.add(message);
         continue;
       }
@@ -649,13 +657,69 @@ class DittoMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
+  Future<void> toggleReaction(Message message, String reactionId) async {
+    final id = message.id;
+    if (id == null) return;
+    final asSender = message.senderId == _localUser.id;
+    final asRecipient = message.recipientId == _localUser.id;
+    if (!asSender && !asRecipient) return;
+
+    final current =
+        asSender ? message.senderReactions : message.recipientReactions;
+    final next = List<String>.of(current);
+    if (next.contains(reactionId)) {
+      next.removeWhere((r) => r == reactionId);
+    } else {
+      next.add(reactionId);
+    }
+
+    Message patched(Message target) => asSender
+        ? target.copyWith(senderReactions: next)
+        : target.copyWith(recipientReactions: next);
+
+    var changed = false;
+    final raw = List<Message>.of(_rawObservedMessages);
+    for (var i = 0; i < raw.length; i++) {
+      if (raw[i].id == id) {
+        raw[i] = patched(raw[i]);
+        changed = true;
+      }
+    }
+    final visible = List<Message>.of(_messages);
+    for (var i = 0; i < visible.length; i++) {
+      if (visible[i].id == id) {
+        visible[i] = patched(visible[i]);
+        changed = true;
+      }
+    }
+    if (changed) {
+      _rawObservedMessages = List.unmodifiable(raw);
+      _messages = List.unmodifiable(visible);
+      _safeNotify();
+    }
+
+    await _repository.setReactions(
+      id,
+      asSender: asSender,
+      reactions: next,
+    );
+  }
+
+  @override
   Future<void> deleteMessage(Message message) async {
     final id = message.id;
     if (id == null) return;
     _decryptedPayloadCache.remove(id);
 
     if (message.senderId == _localUser.id && !message.encrypted) {
-      await clearActiveUnicast();
+      final recipient = message.recipientId?.trim();
+      if (recipient == null || recipient.isEmpty) {
+        await clearActiveUnicast();
+        return;
+      }
+      _messages = List.unmodifiable(_messages.where((m) => m.id != id));
+      _safeNotify();
+      await _repository.deleteMessage(id);
       return;
     }
 

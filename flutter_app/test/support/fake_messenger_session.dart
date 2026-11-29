@@ -38,6 +38,9 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   List<DiscoveredMeshPeer> _p2pPeers;
   final List<DiscoveredMeshPeer> _cloudPeers;
   final List<Message> _rawMessages = [];
+
+  /// When set, [sendSketch] throws this.
+  Object? sendError;
   final Map<String, User> _usersById = {};
   final Map<String, Future<Object>> _decryptCache = {};
 
@@ -245,6 +248,7 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     DrawingPayload payload, {
     ContactEntry? recipient,
   }) async {
+    if (sendError != null) throw sendError!;
     if (recipient != null) {
       final msg = await Message.createEncrypted(
         id: generateId(),
@@ -288,9 +292,40 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
   }
 
   @override
+  Future<void> toggleReaction(Message message, String reactionId) async {
+    final id = message.id;
+    if (id == null) return;
+    final asSender = message.senderId == _localUser.id;
+    final asRecipient = message.recipientId == _localUser.id;
+    if (!asSender && !asRecipient) return;
+
+    final idx = _rawMessages.indexWhere((m) => m.id == id);
+    if (idx == -1) return;
+    final current = asSender
+        ? _rawMessages[idx].senderReactions
+        : _rawMessages[idx].recipientReactions;
+    final next = List<String>.of(current);
+    if (next.contains(reactionId)) {
+      next.removeWhere((r) => r == reactionId);
+    } else {
+      next.add(reactionId);
+    }
+    _rawMessages[idx] = asSender
+        ? _rawMessages[idx].copyWith(senderReactions: next)
+        : _rawMessages[idx].copyWith(recipientReactions: next);
+    notifyListeners();
+  }
+
+  @override
   Future<void> deleteMessage(Message message) async {
     if (message.senderId == _localUser.id && !message.encrypted) {
-      await clearActiveUnicast();
+      final recipient = message.recipientId?.trim();
+      if (recipient == null || recipient.isEmpty) {
+        await clearActiveUnicast();
+        return;
+      }
+      _rawMessages.removeWhere((m) => m.id == message.id);
+      notifyListeners();
       return;
     }
     if (message.senderId == _localUser.id && message.batchId != null) {
@@ -309,4 +344,3 @@ class FakeMessengerSession extends ChangeNotifier implements MessengerSession {
     _activeUnicastStore.dispose();
   }
 }
-

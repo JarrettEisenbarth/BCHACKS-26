@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 
 import '../messenger_scope.dart';
 import '../messenger_session.dart';
+import '../sound_effects.dart';
 import 'pictochat/bottom_menu.dart';
 import 'pictochat/draw_screen.dart';
 import 'pictochat/home_screen.dart';
@@ -43,6 +44,7 @@ class PixelAppScreen extends StatefulWidget {
 class _PixelAppScreenState extends State<PixelAppScreen>
     with SingleTickerProviderStateMixin {
   PictoScreen _screen = PictoScreen.home;
+  String? _replyPeerId;
   bool _recipientOpen = false;
   bool _toastOpen = false;
   int _steps = PixelMotion.steps;
@@ -79,24 +81,53 @@ class _PixelAppScreenState extends State<PixelAppScreen>
     super.dispose();
   }
 
+  /// Nav button press (bottom menu, home DRAW/INBOX).
+  void _navPress(PictoScreen next) {
+    SoundEffects.play(Sfx.openHoldLow);
+    _go(next);
+  }
+
   void _go(PictoScreen next) {
     if (_screen == next) {
-      if (_recipientOpen) setState(() => _recipientOpen = false);
+      _setRecipientOpen(false, silent: true);
       return;
     }
     final forward = next.index >= _screen.index;
+    _setRecipientOpen(false, silent: true);
     setState(() {
-      _recipientOpen = false;
       _transitionEdge = forward ? PixelEdge.right : PixelEdge.left;
+      if (next != PictoScreen.draw) _replyPeerId = null;
       _screen = next;
     });
     _transitionCtrl.duration = _duration;
     _transitionCtrl.forward(from: 0);
   }
 
-  void _toggleRecipientSheet() {
-    setState(() => _recipientOpen = !_recipientOpen);
+  void _setRecipientOpen(bool open, {bool silent = false}) {
+    if (_recipientOpen == open) return;
+    if (!silent) SoundEffects.play(open ? Sfx.open : Sfx.close);
+    setState(() => _recipientOpen = open);
   }
+
+  Future<void> _sendSketch(MessengerController ctrl) async {
+    final replyPeerId = _replyPeerId;
+    final isReply =
+        replyPeerId != null && ctrl.selectedRecipient?.userId == replyPeerId;
+    final sent = await ctrl.sendSketch();
+    if (!mounted ||
+        !sent ||
+        _screen != PictoScreen.draw ||
+        _replyPeerId != replyPeerId) {
+      return;
+    }
+    _replyPeerId = null;
+    if (isReply) {
+      ctrl.setActiveChat(replyPeerId);
+      _go(PictoScreen.inbox);
+    }
+  }
+
+  void _toggleRecipientSheet() => _setRecipientOpen(!_recipientOpen);
 
   void _showToast(String text) {
     _toastTimer?.cancel();
@@ -124,7 +155,7 @@ class _PixelAppScreenState extends State<PixelAppScreen>
       current: _screen,
       unreadCount: unread,
       direction: landscape ? Axis.vertical : Axis.horizontal,
-      onSelect: _go,
+      onSelect: _navPress,
     );
 
     final transitionProgress = CurvedAnimation(
@@ -150,18 +181,22 @@ class _PixelAppScreenState extends State<PixelAppScreen>
                   index: _screen.index,
                   children: [
                     PictoHomeScreen(
-                      onNavigate: _go,
+                      onNavigate: _navPress,
                       bottomMenu: bottomMenu,
                     ),
                     PictoDrawScreen(
                       onTapRecipient: _toggleRecipientSheet,
+                      onSend: () => _sendSketch(ctrl),
                       bottomMenu: bottomMenu,
                     ),
                     PictoInboxScreen(
                       isActive: _screen == PictoScreen.inbox,
                       steps: _steps,
                       duration: _duration,
-                      onReplyToDraw: () => _go(PictoScreen.draw),
+                      onReplyToDraw: () {
+                        _replyPeerId = ctrl.selectedRecipient?.userId;
+                        _go(PictoScreen.draw);
+                      },
                       bottomMenu: bottomMenu,
                     ),
                     PictoSettingsScreen(
@@ -190,9 +225,9 @@ class _PixelAppScreenState extends State<PixelAppScreen>
               edge: PixelEdge.top,
               steps: _steps,
               duration: _duration,
-              onDismiss: () => setState(() => _recipientOpen = false),
+              onDismiss: () => _setRecipientOpen(false),
               child: PictoRecipientSheet(
-                onClose: () => setState(() => _recipientOpen = false),
+                onClose: () => _setRecipientOpen(false),
               ),
             ),
             IgnorePointer(

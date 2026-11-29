@@ -48,9 +48,16 @@ class MessageViewerScreen extends StatelessWidget {
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.all(8),
-                    child: DecryptedDrawingView(
-                      session: ctrl.session,
-                      message: message,
+                    child: ClipRect(
+                      child: InteractiveViewer(
+                        key: const Key('viewer_zoom'),
+                        minScale: 1,
+                        maxScale: 8,
+                        child: DecryptedDrawingView(
+                          session: ctrl.session,
+                          message: message,
+                        ),
+                      ),
                     ),
                   ),
                 ),

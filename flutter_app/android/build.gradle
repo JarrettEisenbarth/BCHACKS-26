@@ -25,7 +25,7 @@ subprojects {
 subprojects {
     // :app sets its own minSdk and is already evaluated (forced by
     // evaluationDependsOn above); registering afterEvaluate on an already-
-    // evaluated project throws. Skip it here — only plugin library
+    // evaluated project throws. Skip it here because only plugin library
     // subprojects (e.g. :ditto_live) need the bump.
     if (project.name == 'app') return
 

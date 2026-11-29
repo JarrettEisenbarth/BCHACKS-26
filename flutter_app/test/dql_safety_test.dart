@@ -38,6 +38,11 @@ void main() {
         contains(':batchId'),
         reason: 'WHERE batchId = :batchId binding missing',
       );
+      expect(
+        source,
+        contains(':reactions'),
+        reason: 'SET reactions binding missing',
+      );
     });
 
     test('no Dart string interpolation inside DQL queries', () {
@@ -68,7 +73,7 @@ void main() {
           reason: hit == null
               ? ''
               : 'Found `${hit.group(0)}` interpolation inside DQL: '
-                  '$queryLiteralBlock — use `:param` and `arguments:` instead.',
+                  '$queryLiteralBlock. Use `:param` and `arguments:` instead.',
         );
       }
     });

@@ -104,7 +104,7 @@ class User {
 ///
 /// Sync [user] to Ditto so other devices can discover [User.id] and
 /// [User.publicKey]. Keep [keyPair] (or [exportPrivateKey]) strictly in local
-/// device storage—never sync it to Ditto.
+/// device storage. Never sync it to Ditto.
 class LocalUser {
   static final X25519 _x25519 = X25519();
 

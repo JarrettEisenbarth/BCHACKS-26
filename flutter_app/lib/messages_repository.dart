@@ -213,6 +213,20 @@ class MessagesRepository {
     );
   }
 
+  /// Replaces the reaction list owned by one side of a 1:1 message.
+  Future<void> setReactions(
+    String id, {
+    required bool asSender,
+    required List<String> reactions,
+  }) async {
+    await _ditto.store.execute(
+      asSender
+          ? "UPDATE messages SET senderReactions = :reactions WHERE _id = :id"
+          : "UPDATE messages SET recipientReactions = :reactions WHERE _id = :id",
+      arguments: {"id": id, "reactions": reactions},
+    );
+  }
+
   /// Soft-deletes a message (and any sibling copies if [batchId] is provided
   /// for an outgoing nearby-unicast batch).
   Future<void> deleteMessage(String id, {String? batchId}) async {

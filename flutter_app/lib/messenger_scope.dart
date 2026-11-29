@@ -8,6 +8,7 @@ import 'drawing_model.dart';
 import 'mesh_peer_resolver.dart';
 import 'message.dart';
 import 'messenger_session.dart';
+import 'sound_effects.dart';
 import 'theme.dart';
 import 'ui/pixel_theme.dart';
 import 'ui/retro_window.dart';
@@ -37,6 +38,14 @@ class ChatThread {
       displayName.startsWith('@') ? displayName : '@$displayName';
 
   Message? get latestMessage => messages.isEmpty ? null : messages.last;
+
+  /// Latest message sent by the peer (not the local user), or null if none.
+  Message? get latestIncomingMessage {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].senderId == peerId) return messages[i];
+    }
+    return null;
+  }
 }
 
 /// Shared UI state & action coordinator above [MessengerSession].
@@ -121,13 +130,16 @@ class MessengerController extends ChangeNotifier {
     }
   }
 
-  Future<void> sendSketch() async {
-    if (!canvas.hasContent || _isSending) return;
+  Future<bool> sendSketch() async {
+    if (!canvas.hasContent || _isSending) return false;
     final payload = canvas.toPayload();
-    if (payload.isEmpty) return;
+    if (payload.isEmpty) return false;
     if (payload.encodedSize > kMaxEncodedBytes) {
-      emitNotice('Sketch too detailed to send over the mesh — simplify it');
-      return;
+      SoundEffects.play(Sfx.error, interrupt: true);
+      emitNotice(
+        'Sketch too detailed to send over the mesh. Try simplifying it.',
+      );
+      return false;
     }
 
     final target = selectedRecipient;
@@ -147,13 +159,16 @@ class MessengerController extends ChangeNotifier {
         final n = result.recipientCount;
         emitNotice(
           n == 0
-              ? '$action — broadcasting to all new peers'
-              : '$action — sent to $n ${n == 1 ? 'peer' : 'peers'} & broadcasting to new peers',
+              ? '$action. Broadcasting to all new peers'
+              : '$action. Sent to $n ${n == 1 ? 'peer' : 'peers'} and broadcasting to new peers',
           duration: const Duration(seconds: 3),
         );
       }
+      return true;
     } catch (e) {
+      SoundEffects.play(Sfx.error, interrupt: true);
       emitNotice('Could not send sketch: $e');
+      return false;
     } finally {
       _isSending = false;
       notifyListeners();
@@ -176,9 +191,12 @@ class MessengerController extends ChangeNotifier {
     final id = message.id;
     if (id == null) return;
     final myId = session.localUser.id;
-    final isOwnUnicast = message.senderId == myId && !message.encrypted;
+    final recipient = message.recipientId?.trim();
+    final isOwnUnicast = message.senderId == myId &&
+        !message.encrypted &&
+        (recipient == null || recipient.isEmpty);
     dismissedIds.add(id);
-    if (message.senderId == myId && message.batchId != null) {
+    if (isOwnUnicast && message.batchId != null) {
       dismissedBatchIds.add(message.batchId!);
     }
     notifyListeners();
@@ -243,6 +261,15 @@ class MessengerController extends ChangeNotifier {
     ];
 
     threads.sort((a, b) {
+      final ia = a.latestIncomingMessage;
+      final ib = b.latestIncomingMessage;
+      if (ia != null && ib != null) {
+        final cmp = ib.timestamp.compareTo(ia.timestamp);
+        if (cmp != 0) return cmp;
+        return a.peerId.compareTo(b.peerId);
+      }
+      if (ia != null) return -1;
+      if (ib != null) return 1;
       final ta = a.latestMessage?.timestamp;
       final tb = b.latestMessage?.timestamp;
       if (ta != null && tb != null) {

@@ -1,138 +1,60 @@
-# Ditto Flutter Quickstart Demo App
+# Mesh Sketch
 
-This is a basic task application that demonstrates how to use Ditto's peer-to-peer data sync within your Flutter Application.
+Draw or add text on the canvas, then use **Send to** to choose how to share it:
 
-![alt text](image.png)
+- **Mesh broadcast:** Share an unencrypted sketch with reachable peers. The app keeps one active broadcast and sends it to new nearby peers as it discovers them.
+- **Direct:** Choose a contact whose public key is available to send an end-to-end encrypted sketch.
 
-## Prerequisites
+Open **Inbox** to view and reply to sketches or add reactions. **Settings** is where you change your display name and manage your address book.
 
-- Dart SDK installed
-- Flutter SDK installed (tested on 3.29/3.32)
-- Java Virtual Machine (JVM) 11 or greater installed 
-- Git command line installed (Windows requirement)
-- XCode installed (for iOS development)
-- Android Studio installed (for managing the Android SDK)
-- Android SDK installed
-- IDE of choice (Android Studio, VS Code, etc)
+## Setup
 
-### Flutter Version Manager
-If you need to test on multiple versions of Flutter, it's recommended to use `fvm` (Flutter Version Manager).  You can find documentation [here](https://fvm.app/documentation/getting-started/overview).
+Install Flutter (this repo pins 3.50.1 in `.fvmrc`).
 
-### MacOS Development
-This has been tested with XCode 26.2 on MacOS 26.6 with Flutter 3.29.3 && 3.32.8.
+From the repository root:
 
-### Windows Development
-To build the Windows version of this Flutter app requires Visual Studio 2022 specifically be
-installed and configured with C++ and CMake installed from the Visual Studio Installer. This has
-been tested with Flutter version 3.29.3 on Windows.
-
-## Getting Started
-
-### 1. Clone the Repository
-
-- Clone the repository from GitHub. Open a terminal and run the following command:
-
-```bash
-git clone https://github.com/getditto/quickstart
+```sh
+cp .env.sample flutter_app/.env
 ```
 
-- Navigate to the project directory:
+Fill in `DITTO_DATABASE_ID`, `DITTO_DEVELOPMENT_TOKEN`, and `DITTO_SERVER_URL` in `flutter_app/.env` with credentials from the [Ditto Portal](https://portal.ditto.live/). Use the same database on both devices. The `.env` file is ignored by Git but bundled with the app, so use development credentials only.
 
-```bash
-cd quickstart/flutter_app
-```
+## Run on Android
 
-### 2. Install Dependencies
+Set up the Android SDK (API 36) and JDK 17. Connect an Android device or start an emulator, then run from the repository root:
 
-Install the necessary flutter dependencies.
-
-```bash
+```sh
+cd flutter_app
 flutter pub get
+flutter devices
+flutter run -d DEVICE_ID
 ```
 
-### 3. Configure Ditto
-> [!NOTE] 
->If you haven't created a Ditto Portal account, you can sign up at [Ditto Portal](https://portal.ditto.live) or checkout [this video](https://www.youtube.com/watch?v=1aLiDkgl0Dc) on how to setup a Ditto Portal account.
->
+Replace `DEVICE_ID` with an ID from `flutter devices`.
 
-#### Obtain Database ID and Development Token
+## Run on iOS
 
-- Log in to your Ditto Portal account
-- Navigate to your application and obtain the Database ID and Development Token (see [Sync Credentials](https://docs.ditto.live/cloud/portal/getting-sdk-connection-details)
- for more details)
+1. On a Mac, install Xcode and CocoaPods. Open Xcode once to finish setup, then run `flutter doctor` to check the iOS toolchain.
+2. From the repository root, install dependencies and open the Xcode workspace:
 
-Copy the `.env.sample` file at the top level of the quickstart repo to `.env` and put it into the flutter_app directory (same directory as pubspec.yaml) and add your Database ID, development token, and serverUrl.  The app will crash if you don't provide an .env file.
+   ```sh
+   cd flutter_app
+   flutter pub get
+   (cd ios && pod install)
+   open ios/Runner.xcworkspace
+   ```
 
-### 4. Run the Application
+3. For a physical iPhone (iOS 15.6 or later), connect it by USB, unlock it, and tap **Trust** if prompted. Enable **Developer Mode** under **Settings > Privacy & Security** if your iOS version requires it. In Xcode, select the **Runner** target, open **Signing & Capabilities**, enable **Automatically manage signing**, and pick your development team. If the bundle identifier is unavailable to your team, change it to one you control.
+4. Back in `flutter_app/`, run `flutter devices`, then `flutter run -d DEVICE_ID` with your iPhone's ID. For a simulator, skip the device and signing setup in step 3, run `open -a Simulator`, and use the simulator's ID instead. Use a physical iPhone for the offline mesh test.
 
-#### Run the Application on Android
+## Try offline sync
 
-- Ensure you have an Android Emulator running or connect a physical device
-- Run the following command in the terminal from the root of the application
+1. Launch Mesh Sketch on two physical Android or iOS devices with internet access for initial Ditto login. Allow nearby-device and Bluetooth permissions when prompted.
+2. Put the devices near each other and disconnect them from the internet. Keep Bluetooth and Wi-Fi enabled so the devices can still connect locally.
+3. Draw a sketch on one device and send it as a mesh broadcast. Check the other device's Inbox for the sketch and try replying from there.
 
-```bash
-flutter run
-```
+Use physical devices to test the offline mesh. For emulator development without peer-to-peer connectivity, set `DEV_ALLOW_CLOUD_PEERS=true` in `.env` to unlock the **Dev cloud peers** toggle in Settings. That's not an offline test.
 
-- Select the Android Emulator/Device
+## Tests
 
-```text
-[1]: sdk gphone64 arm64 (emulator-1234)
-[2]: Mac Designed for iPad (mac-designed-for-ipad)
-Please choose one (or "q" to quit):
-```
-
-
-#### Run the Application on iOS
-
-> [!NOTE]
-> If you are going to use a physical iPhone, you will need to update the Team under Signing & Capabilities in XCode.  You can open the ios/Runner.xcodeproj file in XCode and then set your team from the Runner Target -> Signing & Capabilities tab.
->
-
-- Ensure that cocoapods is up to date (or you can use Homebrew with `brew install cocoapods`)
-
-```bash
-gem install cocoapods
-```
-
-- Ensure you have an iOS Simulator running or connect a physical iOS device
- 
-Run the following command in the terminal and select the iOS Simulator/Device
-
-```bash
-flutter run
-```
-- Select the iOS Simulator/Device
-
-```text
-[1]: iPhone 15 (5A8DFE9D-7BF0-4BEE-A675-A056B64CEE3F)
-[2]: Mac Designed for iPad (mac-designed-for-ipad)
-Please choose one (or "q" to quit):
-```
-
-### 5. Sync-Data Offline
-
-- Launch the application on multiple devices, emulators, or simulators
-- Disconnect from your current WiFi network while keeping WiFi enabled on the device to allow for LAN connections
-- Create new Tasks and update the Done status of existing tasks
-
-> [!NOTE]
->Android Emulators cannot connect to iOS Simulators for offline sync due to platform limitations
->
-
-# Additional Resources
-
-Explore the following links and resources to learn more about Ditto:
-
-#### General Information
-
-- [Ditto Home Page](https://www.ditto.com)
-- [Ditto Documentation Site](https://docs.ditto.live)
-- [Ditto Flutter Install Guide](https://docs.ditto.live/flutter/installation)
-- [Ditto Flutter Quick Start](https://docs.ditto.live/flutter/installation)
-- [Ditto Flutter Roadmap](https://docs.ditto.live/flutter/roadmap)
-
-#### Technical Information
-- [Ditto Data Store CRUD](https://docs.ditto.live/crud/create)
-- [Ditto Data Sync Subscriptions](https://docs.ditto.live/sync/subscriptions-management)
-- [Ditto Query Language](https://docs.ditto.live/dql)
+From `flutter_app/`, run `flutter analyze` and `flutter test`. The unit and widget tests can use a placeholder `.env` copied from `.env.sample`; they don't need live Ditto credentials.
