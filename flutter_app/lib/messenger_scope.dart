@@ -128,7 +128,9 @@ class MessengerController extends ChangeNotifier {
     if (payload.isEmpty) return false;
     if (payload.encodedSize > kMaxEncodedBytes) {
       SoundEffects.play(Sfx.error, interrupt: true);
-      emitNotice('Sketch too detailed to send over the mesh — simplify it');
+      emitNotice(
+        'Sketch too detailed to send over the mesh. Try simplifying it.',
+      );
       return false;
     }
 
@@ -149,8 +151,8 @@ class MessengerController extends ChangeNotifier {
         final n = result.recipientCount;
         emitNotice(
           n == 0
-              ? '$action — broadcasting to all new peers'
-              : '$action — sent to $n ${n == 1 ? 'peer' : 'peers'} & broadcasting to new peers',
+              ? '$action. Broadcasting to all new peers'
+              : '$action. Sent to $n ${n == 1 ? 'peer' : 'peers'} and broadcasting to new peers',
           duration: const Duration(seconds: 3),
         );
       }

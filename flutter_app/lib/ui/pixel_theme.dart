@@ -110,8 +110,8 @@ abstract final class PictoText {
   );
 }
 
-/// Text styles. Swap [family] for a bundled pixel font (see pubspec `fonts:`)
-/// — bundle it as an asset, never fetch at runtime (the app runs offline).
+/// Text styles. Swap [family] for a bundled pixel font (see pubspec `fonts:`).
+/// Use a local asset because the app runs offline.
 abstract final class PixelText {
   static const String family = 'monospace';
 

@@ -62,7 +62,7 @@ void main() {
 
         expect(session.activeUnicast, isNotNull);
         expect(
-          find.text('Broadcast set — broadcasting to all new peers'),
+          find.text('Broadcast set. Broadcasting to all new peers'),
           findsOneWidget,
         );
         expect(find.text('Broadcast (0)'), findsOneWidget);

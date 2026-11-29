@@ -73,7 +73,7 @@ void main() {
           reason: hit == null
               ? ''
               : 'Found `${hit.group(0)}` interpolation inside DQL: '
-                  '$queryLiteralBlock — use `:param` and `arguments:` instead.',
+                  '$queryLiteralBlock. Use `:param` and `arguments:` instead.',
         );
       }
     });
