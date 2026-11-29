@@ -44,6 +44,7 @@ class PixelAppScreen extends StatefulWidget {
 class _PixelAppScreenState extends State<PixelAppScreen>
     with SingleTickerProviderStateMixin {
   PictoScreen _screen = PictoScreen.home;
+  String? _replyPeerId;
   bool _recipientOpen = false;
   bool _toastOpen = false;
   int _steps = PixelMotion.steps;
@@ -95,6 +96,7 @@ class _PixelAppScreenState extends State<PixelAppScreen>
     _setRecipientOpen(false, silent: true);
     setState(() {
       _transitionEdge = forward ? PixelEdge.right : PixelEdge.left;
+      if (next != PictoScreen.draw) _replyPeerId = null;
       _screen = next;
     });
     _transitionCtrl.duration = _duration;
@@ -105,6 +107,24 @@ class _PixelAppScreenState extends State<PixelAppScreen>
     if (_recipientOpen == open) return;
     if (!silent) SoundEffects.play(open ? Sfx.open : Sfx.close);
     setState(() => _recipientOpen = open);
+  }
+
+  Future<void> _sendSketch(MessengerController ctrl) async {
+    final replyPeerId = _replyPeerId;
+    final isReply =
+        replyPeerId != null && ctrl.selectedRecipient?.userId == replyPeerId;
+    final sent = await ctrl.sendSketch();
+    if (!mounted ||
+        !sent ||
+        _screen != PictoScreen.draw ||
+        _replyPeerId != replyPeerId) {
+      return;
+    }
+    _replyPeerId = null;
+    if (isReply) {
+      ctrl.setActiveChat(replyPeerId);
+      _go(PictoScreen.inbox);
+    }
   }
 
   void _toggleRecipientSheet() => _setRecipientOpen(!_recipientOpen);
@@ -166,13 +186,17 @@ class _PixelAppScreenState extends State<PixelAppScreen>
                     ),
                     PictoDrawScreen(
                       onTapRecipient: _toggleRecipientSheet,
+                      onSend: () => _sendSketch(ctrl),
                       bottomMenu: bottomMenu,
                     ),
                     PictoInboxScreen(
                       isActive: _screen == PictoScreen.inbox,
                       steps: _steps,
                       duration: _duration,
-                      onReplyToDraw: () => _go(PictoScreen.draw),
+                      onReplyToDraw: () {
+                        _replyPeerId = ctrl.selectedRecipient?.userId;
+                        _go(PictoScreen.draw);
+                      },
                       bottomMenu: bottomMenu,
                     ),
                     PictoSettingsScreen(
