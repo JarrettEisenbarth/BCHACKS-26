@@ -38,6 +38,14 @@ class ChatThread {
       displayName.startsWith('@') ? displayName : '@$displayName';
 
   Message? get latestMessage => messages.isEmpty ? null : messages.last;
+
+  /// Latest message sent by the peer (not the local user), or null if none.
+  Message? get latestIncomingMessage {
+    for (var i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].senderId == peerId) return messages[i];
+    }
+    return null;
+  }
 }
 
 /// Shared UI state & action coordinator above [MessengerSession].
