@@ -147,7 +147,6 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
                   child: DrawingCanvas(
                     controller: canvas,
                     adaptiveOrientation: true,
-                    showToolbar: false,
                     fullBleed: true,
                     showDrawHereGuide: true,
                   ),
@@ -179,18 +178,16 @@ class _PictoDrawScreenState extends State<PictoDrawScreen> {
                     ctrl.sendSketch();
                   }
                 : null,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(sendLabel, style: PictoText.sendButton),
-                const SizedBox(width: 8),
-                const FigmaSvg(
-                  'assets/figma/send.svg',
-                  width: 24.72,
-                  height: 24.72,
-                ),
-              ],
+            child: PictoIconLabel(
+              label: sendLabel,
+              style: PictoText.sendButton,
+              iconSize: 24.72,
+              gap: 8,
+              icon: const FigmaSvg(
+                'assets/figma/send.svg',
+                width: 24.72,
+                height: 24.72,
+              ),
             ),
           ),
         );

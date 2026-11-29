@@ -8,8 +8,8 @@ import 'pictochat/bottom_menu.dart';
 import 'pictochat/draw_screen.dart';
 import 'pictochat/home_screen.dart';
 import 'pictochat/inbox_screen.dart';
+import 'pictochat/recipient_sheet.dart';
 import 'pictochat/settings_screen.dart';
-import 'pixel_box.dart';
 import 'pixel_motion.dart';
 import 'pixel_slide.dart';
 import 'pixel_theme.dart';
@@ -191,10 +191,8 @@ class _PixelAppScreenState extends State<PixelAppScreen>
               steps: _steps,
               duration: _duration,
               onDismiss: () => setState(() => _recipientOpen = false),
-              child: PixelBox(
-                cornerSteps: 0,
-                padding: const EdgeInsets.all(6),
-                child: _buildRecipientSheet(ctrl, px),
+              child: PictoRecipientSheet(
+                onClose: () => setState(() => _recipientOpen = false),
               ),
             ),
             IgnorePointer(
@@ -205,23 +203,23 @@ class _PixelAppScreenState extends State<PixelAppScreen>
                 scrim: false,
                 steps: _steps,
                 duration: _duration,
-                child: Padding(
-                  padding: EdgeInsets.all(px(3)),
-                  child: PixelBox(
-                    color: PixelPalette.ink,
-                    borderColor: PixelPalette.ink,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 4,
-                    ),
-                    child: Text(
-                      _toastText,
-                      key: const Key('pixel_toast_text'),
-                      style: const TextStyle(
-                        fontFamily: PixelText.family,
-                        color: PixelPalette.paper,
-                        fontSize: 13,
-                      ),
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(13, 8, 13, 0),
+                  decoration: BoxDecoration(
+                    color: PictoPalette.titleBar,
+                    border: Border.all(color: PictoPalette.outline, width: 2),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  child: Text(
+                    _toastText,
+                    key: const Key('pixel_toast_text'),
+                    style: const TextStyle(
+                      fontFamily: 'Minecraft',
+                      color: PictoPalette.white,
+                      fontSize: 14,
                     ),
                   ),
                 ),
@@ -230,85 +228,6 @@ class _PixelAppScreenState extends State<PixelAppScreen>
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildRecipientSheet(MessengerController ctrl, PixelScale px) {
-    final session = ctrl.session;
-    final selected = ctrl.selectedRecipient;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Text('SEND TARGET', style: PixelText.title),
-        SizedBox(height: px(3)),
-        PixelButton(
-          key: const Key('pixel_pick_unicast'),
-          color: selected == null ? PixelPalette.accent : PixelPalette.panel,
-          onPressed: () {
-            ctrl.selectRecipient(null);
-            setState(() => _recipientOpen = false);
-          },
-          child: Text(
-            'BROADCAST (${session.nearbyPeers.length} NEARBY)',
-            style: PixelText.label.copyWith(
-              color: selected == null ? PixelPalette.paper : PixelPalette.ink,
-            ),
-          ),
-        ),
-        if (session.activeUnicast != null) ...[
-          SizedBox(height: px(2)),
-          Row(
-            children: [
-              Expanded(
-                child: PixelButton(
-                  key: const Key('pixel_edit_unicast'),
-                  onPressed: () {
-                    ctrl.loadActiveUnicastOntoCanvas();
-                    setState(() => _recipientOpen = false);
-                  },
-                  child:
-                      const Text('EDIT BROADCAST', textAlign: TextAlign.center),
-                ),
-              ),
-              SizedBox(width: px(2)),
-              Expanded(
-                child: PixelButton(
-                  key: const Key('pixel_clear_unicast'),
-                  color: PixelPalette.danger,
-                  onPressed: ctrl.clearActiveUnicast,
-                  child: Text(
-                    'STOP BROADCAST',
-                    textAlign: TextAlign.center,
-                    style: PixelText.label.copyWith(color: PixelPalette.paper),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-        for (final c in session.contacts) ...[
-          SizedBox(height: px(2)),
-          PixelButton(
-            key: Key('pixel_pick_contact_${c.userId}'),
-            color: selected?.userId == c.userId
-                ? PixelPalette.success
-                : PixelPalette.panel,
-            onPressed: () {
-              ctrl.composeTo(c, announce: true);
-              setState(() => _recipientOpen = false);
-            },
-            child: Text(
-              '${c.displayName} (${c.hasPublicKey ? 'E2EE' : 'NO KEY'})',
-              style: PixelText.label.copyWith(
-                color: selected?.userId == c.userId
-                    ? PixelPalette.paper
-                    : PixelPalette.ink,
-              ),
-            ),
-          ),
-        ],
-      ],
     );
   }
 }

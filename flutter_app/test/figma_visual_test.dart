@@ -11,7 +11,7 @@ import 'package:flutter_quickstart/message.dart';
 import 'package:flutter_quickstart/ui/pixel_app.dart';
 import 'package:flutter_quickstart/user.dart';
 
-import 'widget_test.dart' show FakeMessengerSession, sampleSketch;
+import 'support/fake_messenger_session.dart';
 
 const _runVisual = bool.fromEnvironment('RUN_FIGMA_VISUAL');
 const _outDir = String.fromEnvironment('VISUAL_OUT_DIR');

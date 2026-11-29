@@ -138,7 +138,6 @@ void main() {
             height: 1280,
             child: DrawingCanvas(
               controller: c,
-              showToolbar: false,
               fullBleed: true,
               showDrawHereGuide: true,
             ),

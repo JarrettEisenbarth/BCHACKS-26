@@ -1,14 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
-import '../../widgets/address_book_tab.dart';
-import '../../widgets/mesh_tab.dart';
-import '../pixel_box.dart';
-import '../pixel_theme.dart';
+import '../../messenger_scope.dart';
+import '../retro_window.dart';
+import 'settings_sections.dart';
 
-/// Settings screen (Figma `settings` frame is empty): preserves the existing
-/// device, sync, contacts, nearby peers, and motion-tuning cards on the
-/// Pictochat background with the shared bottom menu.
-class PictoSettingsScreen extends StatelessWidget {
+/// Retro-windowed settings screen: device, radio, address book, nearby peers,
+/// and motion tuning, each in a minimizable [RetroWindow].
+class PictoSettingsScreen extends StatefulWidget {
   final int steps;
   final int durationMs;
   final VoidCallback onDecSteps;
@@ -31,58 +29,97 @@ class PictoSettingsScreen extends StatelessWidget {
   });
 
   @override
+  State<PictoSettingsScreen> createState() => _PictoSettingsScreenState();
+}
+
+class _PictoSettingsScreenState extends State<PictoSettingsScreen> {
+  final Set<String> _minimized = <String>{};
+
+  void _toggleMinimized(String id) {
+    setState(() {
+      if (!_minimized.add(id)) {
+        _minimized.remove(id);
+      }
+    });
+  }
+
+  Widget _window(String id, String title, Widget body, {int badgeCount = 0}) {
+    return RetroWindow(
+      key: Key('settings_window_$id'),
+      title: title,
+      badgeCount: badgeCount,
+      minimized: _minimized.contains(id),
+      minimizeKey: Key('settings_min_$id'),
+      onMinimize: () => _toggleMinimized(id),
+      child: Padding(padding: const EdgeInsets.all(10), child: body),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
+    final ctrl = MessengerScope.of(context);
+    final session = ctrl.session;
     final size = MediaQuery.sizeOf(context);
     final landscape = size.width > size.height;
 
-    Widget stepRow(
-      String label,
-      String val,
-      VoidCallback dec,
-      VoidCallback inc,
-    ) =>
-        Row(
-          children: [
-            Expanded(child: Text(label, style: PixelText.label)),
-            PixelButton(onPressed: dec, child: const Text('-')),
-            SizedBox(
-              width: px(32),
-              child: Text(val, textAlign: TextAlign.center),
-            ),
-            PixelButton(onPressed: inc, child: const Text('+')),
-          ],
-        );
-
-    final list = Material(
-      color: Colors.transparent,
-      child: ListView(
-        padding: EdgeInsets.fromLTRB(px(4), px(4), px(4), px(8)),
-        children: [
-          const ThisDeviceCard(),
-          SizedBox(height: px(4)),
-          const SyncSettingsCard(),
-          SizedBox(height: px(4)),
-          AddressBookCard(onCompose: (_) => onComposeToDraw()),
-          SizedBox(height: px(4)),
-          const NearbyPeersCard(),
-          SizedBox(height: px(4)),
-          PixelBox(
-            padding: const EdgeInsets.all(6),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text('MOTION TUNING', style: PixelText.caption),
-                SizedBox(height: px(2)),
-                stepRow('Steps', '$steps', onDecSteps, onIncSteps),
-                SizedBox(height: px(2)),
-                stepRow('ms', '$durationMs', onDecDuration, onIncDuration),
-              ],
-            ),
-          ),
-        ],
+    final device = _window('device', 'This device', const DeviceSection());
+    final radio = _window('radio', 'Radio', const RadioSection());
+    final contacts = _window(
+      'contacts',
+      'Address book',
+      ContactsSection(onComposeToDraw: widget.onComposeToDraw),
+      badgeCount: session.contacts.length,
+    );
+    final nearby = _window(
+      'nearby',
+      'Nearby',
+      const NearbySection(),
+      badgeCount: session.nearbyPeers.length,
+    );
+    final motion = _window(
+      'motion',
+      'Motion',
+      MotionSection(
+        steps: widget.steps,
+        durationMs: widget.durationMs,
+        onDecSteps: widget.onDecSteps,
+        onIncSteps: widget.onIncSteps,
+        onDecDuration: widget.onDecDuration,
+        onIncDuration: widget.onIncDuration,
       ),
     );
+
+    const gap = SizedBox(height: 10);
+
+    final Widget content;
+    if (landscape) {
+      content = SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [device, gap, radio, gap, motion],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [contacts, gap, nearby],
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      content = ListView(
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+        children: [device, gap, radio, gap, contacts, gap, nearby, gap, motion],
+      );
+    }
 
     if (landscape) {
       return Padding(
@@ -90,9 +127,9 @@ class PictoSettingsScreen extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(child: list),
+            Expanded(child: content),
             const SizedBox(width: 8),
-            bottomMenu,
+            widget.bottomMenu,
           ],
         ),
       );
@@ -101,10 +138,10 @@ class PictoSettingsScreen extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: list),
+        Expanded(child: content),
         Padding(
           padding: const EdgeInsets.fromLTRB(36, 4, 36, 10),
-          child: bottomMenu,
+          child: widget.bottomMenu,
         ),
       ],
     );

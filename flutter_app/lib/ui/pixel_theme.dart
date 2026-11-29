@@ -37,6 +37,9 @@ abstract final class PictoPalette {
   static const wellBorder = Color(0xFF404646);
   static const outline = Color(0xFF000000);
   static const white = Color(0xFFFFFFFF);
+  static const danger = Color(0xFFE11D48);
+  static const success = Color(0xFF059669);
+  static const warning = Color(0xFFD97706);
 }
 
 /// Pictochat Figma typography (all bundled offline under `assets/fonts/`).
@@ -70,6 +73,23 @@ abstract final class PictoText {
     letterSpacing: 1.0,
     color: PictoPalette.white,
     height: 1.2,
+  );
+  static const body = TextStyle(
+    fontFamily: 'Minecraft',
+    fontSize: 14,
+    color: PictoPalette.outline,
+    height: 1.25,
+  );
+  static const caption = TextStyle(
+    fontFamily: 'Minecraft',
+    fontSize: 12,
+    color: PictoPalette.wellBorder,
+    height: 1.25,
+  );
+  static const smallButton = TextStyle(
+    fontFamily: 'Dogica',
+    fontSize: 12,
+    color: PictoPalette.outline,
   );
   static const logo = TextStyle(
     fontFamily: 'Redaction50',

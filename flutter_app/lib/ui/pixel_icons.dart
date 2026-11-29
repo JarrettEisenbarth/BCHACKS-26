@@ -72,6 +72,62 @@ class _PixelGlyphPainter extends CustomPainter {
       old.rects != rects || old.color != color;
 }
 
+/// Label followed by an icon whose box is centred on the label's cap height.
+///
+/// Anchors to the text baseline rather than the line box, because the line
+/// box depends on per-platform font metrics while the baseline and cap height
+/// come from the glyph outlines.
+class PictoIconLabel extends StatelessWidget {
+  /// Dogica capitals are 7 of its 8 pixel rows (7/8 em).
+  static const double capHeightRatio = 0.875;
+
+  final String label;
+  final TextStyle style;
+  final Widget icon;
+  final double iconSize;
+  final double gap;
+
+  const PictoIconLabel({
+    super.key,
+    required this.label,
+    required this.style,
+    required this.icon,
+    required this.iconSize,
+    required this.gap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final capHeight = (style.fontSize ?? 14) * capHeightRatio;
+    return Text.rich(
+      TextSpan(
+        text: label,
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.baseline,
+            baseline: TextBaseline.alphabetic,
+            child: Padding(
+              padding: EdgeInsets.only(left: gap),
+              child: SizedBox(
+                width: iconSize,
+                height: capHeight,
+                child: OverflowBox(
+                  maxWidth: iconSize,
+                  maxHeight: iconSize,
+                  child: icon,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      style: style,
+      maxLines: 1,
+      softWrap: false,
+    );
+  }
+}
+
 /// Thin wrapper around [SvgPicture.asset] that preserves the SVG's root
 /// dimensions and avoids stretching.
 class FigmaSvg extends StatelessWidget {

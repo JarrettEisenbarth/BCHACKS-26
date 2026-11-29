@@ -159,7 +159,6 @@ class _PixelDemoScreenState extends State<PixelDemoScreen> {
           child: DrawingCanvas(
             controller: _canvas,
             adaptiveOrientation: true,
-            showToolbar: false,
             fullBleed: true,
             showDrawHereGuide: true,
           ),

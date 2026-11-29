@@ -15,7 +15,7 @@ import 'package:flutter_quickstart/ui/retro_bevel.dart';
 import 'package:flutter_quickstart/user.dart';
 import 'package:flutter_quickstart/widgets/drawing_canvas.dart';
 
-import 'widget_test.dart' show FakeMessengerSession, sampleSketch;
+import 'support/fake_messenger_session.dart';
 
 void main() {
   setUp(() {
@@ -442,7 +442,7 @@ void main() {
         await tester.tap(find.byKey(const Key('nav_settings')));
         await tester.pumpAndSettle();
 
-        expect(find.text('THIS DEVICE'), findsOneWidget);
+        expect(find.text('This device'), findsOneWidget);
         await tester.enterText(
           find.byKey(const Key('display_name_field')),
           'Alice Pixel',

@@ -2,7 +2,7 @@ import 'package:flutter/widgets.dart';
 
 import '../../drawing_model.dart' show kBitmapHeight, kBitmapWidth;
 import '../../messenger_scope.dart';
-import '../../widgets/inbox_tab.dart' show DecryptedDrawingView;
+import 'decrypted_drawing_view.dart';
 import '../pixel_icons.dart';
 import '../pixel_theme.dart';
 import '../pixelated_screen.dart';
@@ -333,14 +333,12 @@ class _HomeMenuButton extends StatelessWidget {
         lightWidth: 4.1,
         darkWidth: 3.3,
         onPressed: onPressed,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(label, style: PictoText.button),
-            const SizedBox(width: 10),
-            PixelGlyph(glyph, size: glyphSize),
-          ],
+        child: PictoIconLabel(
+          label: label,
+          style: PictoText.button,
+          iconSize: glyphSize,
+          gap: 10,
+          icon: PixelGlyph(glyph, size: glyphSize),
         ),
       ),
     );

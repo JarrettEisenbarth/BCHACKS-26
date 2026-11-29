@@ -4,10 +4,11 @@ import '../../address_book_store.dart';
 import '../../message.dart';
 import '../../message_timestamp_formatter.dart';
 import '../../messenger_scope.dart';
-import '../../widgets/inbox_tab.dart' show DecryptedDrawingView;
 import '../pixel_theme.dart';
 import '../retro_bevel.dart';
-import 'inbox_screen.dart';
+import '../retro_window.dart';
+import 'decrypted_drawing_view.dart';
+import 'retro_widgets.dart';
 
 /// Full-screen retro window viewer opened when maximizing an inbox message.
 class MessageViewerScreen extends StatelessWidget {
@@ -63,7 +64,7 @@ class MessageViewerScreen extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      _BadgePill(
+                      RetroTag(
                         key: Key(
                           message.encrypted
                               ? 'badge_encrypted_$cardId'
@@ -71,13 +72,14 @@ class MessageViewerScreen extends StatelessWidget {
                         ),
                         label: message.encrypted ? 'E2EE' : 'NEARBY',
                         color: message.encrypted
-                            ? PixelPalette.success
-                            : PixelPalette.muted,
+                            ? PictoPalette.success
+                            : PictoPalette.wellBorder,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           timestamp,
+                          key: const Key('viewer_timestamp'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -100,11 +102,7 @@ class MessageViewerScreen extends StatelessWidget {
                             onPressed: onReply,
                             child: const Text(
                               'REPLY',
-                              style: TextStyle(
-                                fontFamily: 'Dogica',
-                                fontSize: 12,
-                                color: PictoPalette.outline,
-                              ),
+                              style: PictoText.smallButton,
                             ),
                           ),
                         ),
@@ -115,36 +113,6 @@ class MessageViewerScreen extends StatelessWidget {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BadgePill extends StatelessWidget {
-  final String label;
-  final Color color;
-
-  const _BadgePill({
-    super.key,
-    required this.label,
-    required this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: color,
-        border: Border.all(color: PictoPalette.outline, width: 1.5),
-      ),
-      child: Text(
-        label,
-        style: const TextStyle(
-          fontFamily: 'Minecraft',
-          fontSize: 9.5,
-          color: PictoPalette.white,
         ),
       ),
     );

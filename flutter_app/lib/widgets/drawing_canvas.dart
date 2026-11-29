@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import '../drawing_model.dart';
 import '../ui/pixel_box.dart';
-import '../ui/pixel_theme.dart';
 
 /// Faint "Draw here!" hint shown on a blank canvas until the first touch.
 /// Pre-extracted from the white background at bitmap resolution (1 image px =
@@ -389,9 +388,6 @@ class DrawingCanvas extends StatefulWidget {
   /// largest fit. Off by default: the Draw tab stays portrait.
   final bool adaptiveOrientation;
 
-  /// Show the built-in tool strip under the canvas.
-  final bool showToolbar;
-
   /// Edge-to-edge sheet with no rounded frame (for full-screen layouts).
   final bool fullBleed;
 
@@ -403,7 +399,6 @@ class DrawingCanvas extends StatefulWidget {
     super.key,
     required this.controller,
     this.adaptiveOrientation = false,
-    this.showToolbar = true,
     this.fullBleed = false,
     this.showDrawHereGuide = false,
   });
@@ -545,10 +540,6 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
                 },
               ),
             ),
-            if (widget.showToolbar) ...[
-              const SizedBox(height: 8),
-              _ToolbarStrip(controller: controller),
-            ],
           ],
         );
       },
@@ -556,151 +547,6 @@ class _DrawingCanvasState extends State<DrawingCanvas> {
   }
 }
 
-class _ToolbarStrip extends StatelessWidget {
-  final DrawingCanvasController controller;
-
-  const _ToolbarStrip({required this.controller});
-
-  @override
-  Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
-    return PixelBox(
-      shadow: 2,
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-      child: Row(
-        children: [
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (var i = 0; i < kSketchInkPalette.length; i++) ...[
-                    _ColorSwatchButton(
-                      key: Key('ink_swatch_$i'),
-                      color: kSketchInkPalette[i],
-                      selected: !controller.isEraser &&
-                          controller.selectedColor.toARGB32() ==
-                              kSketchInkPalette[i].toARGB32(),
-                      onTap: () => controller.selectColor(kSketchInkPalette[i]),
-                    ),
-                    SizedBox(width: px(2)),
-                  ],
-                  PixelButton(
-                    key: const Key('canvas_eraser_button'),
-                    color: controller.isEraser
-                        ? PixelPalette.surface
-                        : PixelPalette.panel,
-                    onPressed: controller.selectEraser,
-                    child: const Text('ERASE'),
-                  ),
-                  SizedBox(width: px(3)),
-                  for (final brush in kBrushSizes) ...[
-                    _BrushSizeButton(
-                      key: Key('brush_${brush.label.toLowerCase()}'),
-                      diameter: brush.diameter,
-                      selected: controller.selectedDiameter == brush.diameter,
-                      activeColor: controller.isEraser
-                          ? PixelPalette.muted
-                          : controller.selectedColor,
-                      onTap: () => controller.selectDiameter(brush.diameter),
-                    ),
-                    SizedBox(width: px(2)),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          SizedBox(width: px(2)),
-          PixelButton(
-            key: const Key('canvas_undo_button'),
-            onPressed: controller.canUndo ? controller.undo : null,
-            child: const Text('UNDO'),
-          ),
-          SizedBox(width: px(2)),
-          PixelButton(
-            key: const Key('canvas_clear_button'),
-            onPressed: controller.hasContent || controller.canUndo
-                ? controller.clear
-                : null,
-            child: const Text('CLR'),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ColorSwatchButton extends StatelessWidget {
-  final Color color;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _ColorSwatchButton({
-    super.key,
-    required this.color,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: PixelBox(
-        pressed: selected,
-        color: color,
-        borderColor: selected ? PixelPalette.accent : PixelPalette.outline,
-        border: selected ? 2 : 1,
-        padding: EdgeInsets.zero,
-        child: SizedBox.square(dimension: px(14)),
-      ),
-    );
-  }
-}
-
-class _BrushSizeButton extends StatelessWidget {
-  final double diameter;
-  final bool selected;
-  final Color activeColor;
-  final VoidCallback onTap;
-
-  const _BrushSizeButton({
-    super.key,
-    required this.diameter,
-    required this.selected,
-    required this.activeColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final px = PixelScale.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: PixelBox(
-        pressed: selected,
-        color: selected ? PixelPalette.surface : PixelPalette.panel,
-        padding: const EdgeInsets.all(2),
-        child: SizedBox.square(
-          dimension: px(12),
-          child: Center(
-            child: SizedBox.square(
-              dimension: px(diameter),
-              child: ColoredBox(color: activeColor),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Paints a palette-indexed bitmap scaled into [targetRect] (or the whole
-/// canvas) with crisp, non-antialiased pixels. Shared by [DrawingCanvas] and
-/// read-only previews.
 class BitmapPainter extends CustomPainter {
   final Uint8List pixels;
   final int width;
