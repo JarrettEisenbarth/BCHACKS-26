@@ -1,74 +1,125 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_quickstart/drawing_model.dart';
 
+const _palette = [0xFFFAFBFD, 0xFF0F172A, 0xFF1D4ED8, 0xFFE11D48];
+
+DrawingPayload _withLine({int index = 2, double diameter = 6}) {
+  final payload = DrawingPayload.blank(palette: _palette);
+  stampSegment(
+    payload.pixels,
+    payload.width,
+    payload.height,
+    x0: 40,
+    y0: 60,
+    x1: 300,
+    y1: 500,
+    diameter: diameter,
+    index: index,
+  );
+  return payload;
+}
+
+/// Simulates Ditto's untyped CBOR/JSON roundtrip.
+Map<Object?, Object?> _untyped(Map<String, dynamic> json) =>
+    (jsonDecode(jsonEncode(json)) as Map).cast<Object?, Object?>();
+
 void main() {
-  group('DrawingPayload & stroke normalization', () {
-    test('serializes and parses normalized strokes across untyped Maps', () {
-      const original = DrawingPayload(
-        aspectRatio: 0.75,
-        strokes: [
-          DrawingStroke(
-            colorValue: 0xFF1D4ED8,
-            strokeWidth: 0.016,
-            points: [
-              DrawingPoint(0.123456, 0.25),
-              DrawingPoint(0.5, 0.875432),
-            ],
-          ),
-        ],
-      );
+  group('DrawingPayload bitmap', () {
+    test('blank canvas is empty and encodes to a few bytes', () {
+      final blank = DrawingPayload.blank(palette: _palette);
+      expect(blank.width, kBitmapWidth);
+      expect(blank.height, kBitmapHeight);
+      expect(blank.isEmpty, isTrue);
+      expect(blank.encodedSize, lessThan(8));
+
+      final parsed = DrawingPayload.tryParse(_untyped(blank.toJson()))!;
+      expect(parsed.isEmpty, isTrue);
+    });
+
+    test('roundtrips pixels and palette through untyped Maps', () {
+      final original = _withLine();
+      expect(original.isNotEmpty, isTrue);
 
       final json = original.toJson();
-      expect(json['type'], 'sketch');
-      expect(json['ar'], 0.75);
+      expect(json['type'], 'bitmap');
+      expect(json['v'], DrawingPayload.currentVersion);
 
-      // Simulate Ditto CBOR/JSON untyped Map<Object?, Object?> roundtrip.
-      final untyped = <Object?, Object?>{
-        'type': json['type'],
-        'v': json['v'],
-        'ar': json['ar'],
-        'strokes': <Object?>[
-          <Object?, Object?>{
-            'c': 0xFF1D4ED8,
-            'w': 0.016,
-            'p': <Object?>[
-              <Object?>[0.123456, 0.25],
-              <Object?>[0.5, 0.875432],
-            ],
-          },
-        ],
-      };
-
-      final parsed = DrawingPayload.tryParse(untyped);
-      expect(parsed, isNotNull);
-      expect(parsed!.aspectRatio, 0.75);
-      expect(parsed.strokes.length, 1);
-      expect(parsed.strokes.first.colorValue, 0xFF1D4ED8);
-      expect(parsed.strokes.first.strokeWidth, 0.016);
-      expect(parsed.strokes.first.points, [
-        const DrawingPoint(0.1235, 0.25),
-        const DrawingPoint(0.5, 0.8754),
-      ]);
+      final parsed = DrawingPayload.tryParse(_untyped(json))!;
+      expect(parsed.width, original.width);
+      expect(parsed.height, original.height);
+      expect(parsed.palette, _palette);
+      expect(parsed.pixels, original.pixels);
     });
 
-    test('clamps out-of-bounds coordinates and non-finite aspect ratios', () {
-      const point = DrawingPoint(-0.4, 1.8);
-      expect(point.toJson(), [0.0, 1.0]);
+    test('typical line drawing stays small on the wire', () {
+      final payload = _withLine(diameter: 12);
+      expect(payload.encodedSize, lessThan(8 * 1024));
+    });
 
-      const payload = DrawingPayload(
-        aspectRatio: double.nan,
-        strokes: [],
+    test('stampSegment paints the brush and clips at edges', () {
+      final payload = DrawingPayload.blank(palette: _palette);
+      stampSegment(
+        payload.pixels,
+        payload.width,
+        payload.height,
+        x0: -20,
+        y0: 10.5,
+        x1: 20,
+        y1: 10.5,
+        diameter: 3,
+        index: 3,
       );
-      expect(payload.toJson()['ar'], 1.0);
+      expect(payload.pixels[10 * kBitmapWidth + 0], 3);
+      expect(payload.pixels[10 * kBitmapWidth + 20], 3);
+      expect(payload.pixels[10 * kBitmapWidth + 30], 0);
+      expect(payload.pixels[20 * kBitmapWidth + 5], 0);
     });
 
-    test('tryParse returns null for non-sketch objects', () {
-      expect(DrawingPayload.tryParse('plain string'), isNull);
-      expect(DrawingPayload.tryParse(const {'hello': 'world'}), isNull);
+    test('tiny brush still marks the pixel under a tap', () {
+      final payload = DrawingPayload.blank(palette: _palette);
+      stampSegment(
+        payload.pixels,
+        payload.width,
+        payload.height,
+        x0: 100.1,
+        y0: 200.9,
+        x1: 100.1,
+        y1: 200.9,
+        diameter: 0.1,
+        index: 1,
+      );
+      expect(payload.pixels[200 * kBitmapWidth + 100], 1);
+    });
+
+    test('RLE encodes long runs with multi-byte lengths', () {
+      final pixels = Uint8List(100000)..fillRange(50000, 100000, 2);
+      final rle = DrawingPayload.encodeRle(pixels);
+      expect(rle.length, lessThan(10));
+      expect(DrawingPayload.decodeRle(rle, 100000, 3), pixels);
+    });
+
+    test('tryParse rejects legacy vector and malformed payloads', () {
+      final good = _withLine().toJson();
+
+      expect(DrawingPayload.tryParse(null), isNull);
+      expect(DrawingPayload.tryParse('hello'), isNull);
       expect(
-        DrawingPayload.tryParse(const {
-          'strokes': ['not-a-stroke-map'],
-        }),
+        DrawingPayload.tryParse({'type': 'sketch', 'strokes': []}),
+        isNull,
+      );
+      expect(DrawingPayload.tryParse({...good, 'type': 'other'}), isNull);
+      expect(DrawingPayload.tryParse({...good, 'w': 0}), isNull);
+      expect(DrawingPayload.tryParse({...good, 'w': 99999}), isNull);
+      // Dimensions no longer match the RLE length.
+      expect(DrawingPayload.tryParse({...good, 'h': 10}), isNull);
+      expect(DrawingPayload.tryParse({...good, 'rle': '!!notbase64'}), isNull);
+      expect(DrawingPayload.tryParse({...good, 'pal': []}), isNull);
+      // Pixel index 2 exceeds a 2-entry palette.
+      expect(
+        DrawingPayload.tryParse({...good, 'pal': _palette.sublist(0, 2)}),
         isNull,
       );
     });
