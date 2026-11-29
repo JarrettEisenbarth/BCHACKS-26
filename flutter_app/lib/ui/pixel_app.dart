@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../messenger_scope.dart';
 import '../messenger_session.dart';
@@ -149,7 +149,10 @@ class _PixelAppScreenState extends State<PixelAppScreen>
                 child: IndexedStack(
                   index: _screen.index,
                   children: [
-                    PictoHomeScreen(onNavigate: _go),
+                    PictoHomeScreen(
+                      onNavigate: _go,
+                      bottomMenu: bottomMenu,
+                    ),
                     PictoDrawScreen(
                       onTapRecipient: _toggleRecipientSheet,
                       bottomMenu: bottomMenu,

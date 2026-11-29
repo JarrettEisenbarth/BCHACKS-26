@@ -41,7 +41,10 @@ void main() {
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
 
-        expect(find.text('Mesh Sketch'), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_name'))).data,
+          'Alice',
+        );
         await tester.tap(find.byKey(const Key('home_draw')));
         await tester.pumpAndSettle();
 
@@ -102,6 +105,56 @@ void main() {
 
         await tester.pump(const Duration(seconds: 3));
         await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'home status shows counts and latest received sketch',
+      (WidgetTester tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(420, 900);
+        addTearDown(tester.view.reset);
+
+        final alice = await LocalUser.generate(name: 'Alice');
+        final bob = await LocalUser.generate(name: 'Bob');
+        final session = FakeMessengerSession(alice);
+        addTearDown(session.disposeSession);
+
+        await tester.pumpWidget(PixelApp(injectedSession: session));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('home_no_sketch')), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_unread'))).data,
+          '0 unread',
+        );
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_nearby'))).data,
+          '0 nearby',
+        );
+        expect(find.byKey(const Key('home_inbox')), findsOneWidget);
+        expect(find.byKey(const Key('home_settings')), findsNothing);
+
+        await session.simulateIncomingMessage(
+          Message(
+            id: 'home-latest-1',
+            senderId: bob.id,
+            recipientId: alice.id,
+            senderName: 'Bob',
+            senderPublicKey: bob.user.publicKey,
+            drawing: sampleSketch(0.1, 0.1, 0.8, 0.8).toJson(),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('home_no_sketch')), findsNothing);
+        expect(find.byKey(const Key('home_latest_sketch')), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('home_unread'))).data,
+          '1 unread',
+        );
+        expect(find.byKey(const Key('nav_home')), findsOneWidget);
+        expect(find.byKey(const Key('nav_inbox')), findsOneWidget);
       },
     );
 
@@ -249,7 +302,7 @@ void main() {
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('home_inbox')));
+        await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(Key('inbox_thread_${bob.id}')));
         await tester.pumpAndSettle();
@@ -301,7 +354,7 @@ void main() {
 
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const Key('home_inbox')));
+        await tester.tap(find.byKey(const Key('nav_inbox')));
         await tester.pumpAndSettle();
 
         final shortTile = find.byKey(Key('inbox_thread_${bob.id}'));
@@ -337,9 +390,8 @@ void main() {
           expect(btn.onPressed, isNull, reason: '$k should be disabled');
         }
 
-        final canvasCtrl = tester
-            .widget<DrawingCanvas>(find.byType(DrawingCanvas))
-            .controller;
+        final canvasCtrl =
+            tester.widget<DrawingCanvas>(find.byType(DrawingCanvas)).controller;
 
         // Pen popover is the only color picker.
         await tester.tap(find.byKey(const Key('tool_pen')));
@@ -387,7 +439,7 @@ void main() {
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('home_settings')));
+        await tester.tap(find.byKey(const Key('nav_settings')));
         await tester.pumpAndSettle();
 
         expect(find.text('THIS DEVICE'), findsOneWidget);
@@ -475,6 +527,9 @@ void main() {
 
         await tester.pumpWidget(PixelApp(injectedSession: session));
         await tester.pumpAndSettle();
+        expect(find.byKey(const Key('nav_home')), findsOneWidget);
+        expect(find.byKey(const Key('nav_inbox')), findsOneWidget);
+        expect(find.byKey(const Key('nav_settings')), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         await tester.tap(find.byKey(const Key('home_draw')));

@@ -1,20 +1,48 @@
 import 'package:flutter/widgets.dart';
 
+import '../../drawing_model.dart' show kBitmapHeight, kBitmapWidth;
+import '../../messenger_scope.dart';
+import '../../widgets/inbox_tab.dart' show DecryptedDrawingView;
 import '../pixel_icons.dart';
 import '../pixel_theme.dart';
 import '../pixelated_screen.dart';
 import '../retro_bevel.dart';
 import 'bottom_menu.dart';
 
-/// Home screen reproducing the Nintendo DS shell from Figma `main` (`16:1319`).
+const _quietStatusText = TextStyle(
+  fontFamily: 'Minecraft',
+  fontSize: 14,
+  color: PictoPalette.wellBorder,
+  height: 1.2,
+);
+
+/// Home screen reproducing the Nintendo DS shell from Figma `main` (`16:1319`)
+/// with quiet status and a centered draw action.
 class PictoHomeScreen extends StatelessWidget {
   final ValueChanged<PictoScreen> onNavigate;
+  final Widget bottomMenu;
 
-  const PictoHomeScreen({super.key, required this.onNavigate});
+  const PictoHomeScreen({
+    super.key,
+    required this.onNavigate,
+    required this.bottomMenu,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Center(
+    final ctrl = MessengerScope.of(context);
+    final session = ctrl.session;
+    final localId = session.localUser.id;
+    final received = session.messages.where(
+      (m) => m.senderId != localId && !ctrl.isDismissed(m),
+    );
+    final latest = received.isEmpty
+        ? null
+        : received.reduce(
+            (a, b) => a.timestamp.isAfter(b.timestamp) ? a : b,
+          );
+
+    final shell = Center(
       child: FittedBox(
         fit: BoxFit.contain,
         child: ClipRect(
@@ -144,30 +172,78 @@ class PictoHomeScreen extends StatelessWidget {
                   ),
                 ),
 
-                // Top screen with app title (nodes 18:1467, 18:1408).
-                const Positioned(
+                // Top screen with status and latest received sketch (nodes 18:1467, 18:1408).
+                Positioned(
                   left: 44,
                   top: 59,
                   child: PixelatedRoundedPanel(
                     width: 300,
                     height: 240,
-                    child: Center(
-                      child: Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 18),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text(
-                            'Mesh Sketch',
-                            textAlign: TextAlign.center,
-                            style: PictoText.logo,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 22,
+                        vertical: 24,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  session.localUser.user.name,
+                                  key: const Key('home_name'),
+                                  style: PictoText.handle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  '${session.nearbyPeers.length} nearby',
+                                  key: const Key('home_nearby'),
+                                  style: _quietStatusText,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '${ctrl.unreadCount} unread',
+                                  key: const Key('home_unread'),
+                                  style: _quietStatusText,
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
+                          const SizedBox(width: 14),
+                          SizedBox(
+                            key: Key(
+                              latest == null
+                                  ? 'home_no_sketch'
+                                  : 'home_latest_sketch',
+                            ),
+                            width: 190 * kBitmapWidth / kBitmapHeight,
+                            height: 190,
+                            child: latest == null
+                                ? const Center(
+                                    child: Text(
+                                      'no sketches yet',
+                                      textAlign: TextAlign.center,
+                                      style: _quietStatusText,
+                                    ),
+                                  )
+                                : DecryptedDrawingView(
+                                    session: session,
+                                    message: latest,
+                                    compactError: true,
+                                  ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
 
-                // Bottom screen with DRAW / INBOX / SETTINGS buttons (node 18:1391).
+                // Bottom screen with DRAW / INBOX buttons (node 18:1391).
                 Positioned(
                   left: 46,
                   top: 379,
@@ -193,14 +269,6 @@ class PictoHomeScreen extends StatelessWidget {
                             glyphSize: 26.1,
                             onPressed: () => onNavigate(PictoScreen.inbox),
                           ),
-                          const SizedBox(height: 11),
-                          _HomeMenuButton(
-                            key: const Key('home_settings'),
-                            label: 'SETTINGS',
-                            glyph: PixelGlyphType.settingsCog,
-                            glyphSize: 22.6,
-                            onPressed: () => onNavigate(PictoScreen.settings),
-                          ),
                         ],
                       ),
                     ),
@@ -211,6 +279,32 @@ class PictoHomeScreen extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    final size = MediaQuery.sizeOf(context);
+    if (size.width > size.height) {
+      return Padding(
+        padding: const EdgeInsets.only(right: 12, top: 8, bottom: 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: shell),
+            const SizedBox(width: 8),
+            bottomMenu,
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: shell),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(36, 4, 36, 10),
+          child: bottomMenu,
+        ),
+      ],
     );
   }
 }
