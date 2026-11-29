@@ -20,6 +20,63 @@ abstract final class PixelPalette {
   static const scrim = Color(0xFF0F172A);
 }
 
+/// Pictochat Figma design tokens.
+abstract final class PictoPalette {
+  static const background = Color(0xFFC4D2D2);
+  static const shell = Color(0xFF7FAFB1);
+  static const shellShade = Color(0xFF628383);
+  static const shellDeep = Color(0xFF3A524F);
+  static const hinge = Color(0xFF629696);
+  static const screen = Color(0xFFDBF0F2);
+  static const bezel = Color(0xFF343A3A);
+  static const face = Color(0xFFB5BFBE);
+  static const bevelLight = Color(0xFFEBF0F1);
+  static const bevelDark = Color(0xFF83908F);
+  static const titleBar = Color(0xFF00687F);
+  static const well = Color(0xFFEBF0F1);
+  static const wellBorder = Color(0xFF404646);
+  static const outline = Color(0xFF000000);
+  static const white = Color(0xFFFFFFFF);
+}
+
+/// Pictochat Figma typography (all bundled offline under `assets/fonts/`).
+abstract final class PictoText {
+  static const button = TextStyle(
+    fontFamily: 'Dogica',
+    fontSize: 17.2,
+    letterSpacing: -3.44,
+    color: PictoPalette.outline,
+    height: 1.1,
+  );
+  static const sendButton = TextStyle(
+    fontFamily: 'Dogica',
+    fontSize: 16.7,
+    letterSpacing: -3.34,
+    color: PictoPalette.outline,
+    height: 1.1,
+  );
+  static const handle = TextStyle(
+    fontFamily: 'Minecraft',
+    fontSize: 20,
+    letterSpacing: 1.4,
+    color: PictoPalette.outline,
+    height: 1.2,
+  );
+  static const winTitle = TextStyle(
+    fontFamily: 'Minecraft',
+    fontSize: 9.56,
+    letterSpacing: 0.67,
+    color: PictoPalette.white,
+    height: 1.2,
+  );
+  static const logo = TextStyle(
+    fontFamily: 'Redaction50',
+    fontSize: 60,
+    color: PictoPalette.outline,
+    height: 1.15,
+  );
+}
+
 /// Text styles. Swap [family] for a bundled pixel font (see pubspec `fonts:`)
 /// — bundle it as an asset, never fetch at runtime (the app runs offline).
 abstract final class PixelText {

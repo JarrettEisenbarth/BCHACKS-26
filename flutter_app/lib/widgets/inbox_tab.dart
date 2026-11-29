@@ -240,7 +240,7 @@ class _InboxTabState extends State<InboxTab> {
                       ),
                       SizedBox(height: px(4)),
                       Expanded(
-                        child: _DecryptedDrawingView(
+                        child: DecryptedDrawingView(
                           session: ctrl.session,
                           message: message,
                         ),
@@ -467,7 +467,7 @@ class _InboxTabState extends State<InboxTab> {
               SizedBox(
                 width: 44,
                 height: 44,
-                child: _DecryptedDrawingView(
+                child: DecryptedDrawingView(
                   session: ctrl.session,
                   message: latest,
                   compactError: true,
@@ -720,7 +720,7 @@ class _InboxTabState extends State<InboxTab> {
                 SizedBox(height: px(3)),
                 SizedBox(
                   height: 152,
-                  child: _DecryptedDrawingView(
+                  child: DecryptedDrawingView(
                     session: ctrl.session,
                     message: message,
                   ),
@@ -867,12 +867,12 @@ class _SecurityModePill extends StatelessWidget {
   }
 }
 
-class _DecryptedDrawingView extends StatelessWidget {
+class DecryptedDrawingView extends StatelessWidget {
   final MessengerSession session;
   final Message message;
   final bool compactError;
 
-  const _DecryptedDrawingView({
+  const DecryptedDrawingView({
     required this.session,
     required this.message,
     this.compactError = false,
